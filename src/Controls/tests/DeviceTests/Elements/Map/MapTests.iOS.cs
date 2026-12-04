@@ -195,7 +195,7 @@ namespace Microsoft.Maui.DeviceTests
 			});
 		}
 
-		[Fact(DisplayName = "Incremental Pins Mapper Loads Custom Pin Image")]
+		[Fact(DisplayName = "Incremental Pins Mapper Rejects Removed Pin Image Loads")]
 		public async Task IncrementalPinsMapperLoadsCustomPinImage()
 		{
 			var mappedAnnotationHandles = new HashSet<IntPtr>();
@@ -245,14 +245,17 @@ namespace Microsoft.Maui.DeviceTests
 					var annotationView = platformView.ViewForAnnotation(annotation);
 					Assert.NotNull(annotationView);
 					var existingImageHandle = annotationView!.Image?.Handle;
+					using var fixedView = new MKAnnotationView(annotation, "fixed-pin");
+					fixedView.Image = annotationView.Image;
 
 					pin.ImageSource = new FontImageSource { Glyph = "X", Color = Colors.Blue };
 					var loadStartedByUpdate = service.Loads.Count;
 					Assert.True(loadStartedByUpdate > 0);
-					var pendingApply = ApplyPinImage(platformView, annotationView, pin);
+					var pendingApply = ApplyPinImage(platformView, fixedView, pin);
 					Assert.Equal(loadStartedByUpdate + 1, service.Loads.Count);
 
-					map.Pins.Remove(pin);
+					map.Pins.Clear();
+					Assert.Null(pin.Parent);
 					await AssertEventually(
 						() => platformView.Annotations?.Any(item => item.Handle == annotationHandle) != true,
 						timeout: 5000,
@@ -260,7 +263,7 @@ namespace Microsoft.Maui.DeviceTests
 
 					service.Complete(loadStartedByUpdate, UIImage.FromBundle("black.png"));
 					await pendingApply.WaitAsync(TimeSpan.FromSeconds(5));
-					Assert.Equal(existingImageHandle, annotationView.Image?.Handle);
+					Assert.Equal(existingImageHandle, fixedView.Image?.Handle);
 				});
 			}
 			finally
