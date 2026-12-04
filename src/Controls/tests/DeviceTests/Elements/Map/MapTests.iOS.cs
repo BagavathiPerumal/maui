@@ -198,13 +198,16 @@ namespace Microsoft.Maui.DeviceTests
 		[Fact(DisplayName = "Incremental Pins Mapper Loads Custom Pin Image")]
 		public async Task IncrementalPinsMapperLoadsCustomPinImage()
 		{
+			var mappedAnnotationHandles = new HashSet<IntPtr>();
+			var service = new ControlledPinImageService();
 			var mapper = new PropertyMapper<IMap, IMapHandler>(MapHandler.Mapper)
 			{
-				[nameof(IMap.Pins)] = MapPinsIncrementally,
+				[nameof(IMap.Pins)] = (handler, map) => MapPinsIncrementally(handler, map, mappedAnnotationHandles),
 			};
 
 			EnsureHandlerCreated(builder =>
 			{
+				builder.ConfigureImageSources(services => services.AddService<IFontImageSource>(_ => service));
 				builder.ConfigureMauiHandlers(handlers =>
 				{
 					handlers.AddHandler<Map>(_ => new MapHandler(mapper));
@@ -212,30 +215,52 @@ namespace Microsoft.Maui.DeviceTests
 				});
 			});
 
-			var location = new Location(47.6062, -122.3321);
-			var pin = new Pin
+			try
 			{
-				Label = "Incremental Pin",
-				Location = location,
-				ImageSource = ImageSource.FromFile("red.png"),
-			};
-			var map = new Map
-			{
-				Pins = { pin }
-			};
+				var location = new Location(47.6062, -122.3321);
+				var pin = new Pin
+				{
+					Label = "Incremental Pin",
+					Location = location,
+					ImageSource = ImageSource.FromFile("red.png"),
+				};
+				var map = new Map
+				{
+					Pins = { pin }
+				};
 
-			await AttachAndRun<MapHandler>(map, async handler =>
-			{
-				var platformView = handler.PlatformView;
-				platformView.Frame = new CoreGraphics.CGRect(0, 0, 320, 480);
-				map.MoveToRegion(new MapSpan(location, 0.01, 0.01));
+				await AttachAndRun<MapHandler>(map, async handler =>
+				{
+					var platformView = handler.PlatformView;
+					platformView.Frame = new CoreGraphics.CGRect(0, 0, 320, 480);
+					map.MoveToRegion(new MapSpan(location, 0.01, 0.01));
 
-				var annotation = Assert.IsAssignableFrom<IMKAnnotation>(pin.MarkerId);
-				await AssertEventually(
-					() => platformView.ViewForAnnotation(annotation)?.Image is not null,
-					timeout: 5000,
-					message: "Timed out waiting for the incrementally added pin's custom image.");
-			});
+					var annotation = Assert.IsAssignableFrom<IMKAnnotation>(pin.MarkerId);
+					var annotationHandle = annotation.Handle;
+					await AssertEventually(
+						() => platformView.ViewForAnnotation(annotation)?.Image is not null,
+						timeout: 5000,
+						message: "Timed out waiting for the incrementally added pin's custom image.");
+
+					var annotationView = platformView.ViewForAnnotation(annotation);
+					Assert.NotNull(annotationView);
+
+					map.Pins.Remove(pin);
+					await AssertEventually(
+						() => platformView.Annotations?.Any(item => item.Handle == annotationHandle) != true,
+						timeout: 5000,
+						message: "Timed out waiting for the incrementally removed pin's annotation to be removed.");
+
+					pin.ImageSource = new FontImageSource { Glyph = "X", Color = Colors.Blue };
+					var apply = ApplyPinImage(platformView, annotationView!, pin);
+					Assert.Empty(service.Loads);
+					await apply.WaitAsync(TimeSpan.FromSeconds(5));
+				});
+			}
+			finally
+			{
+				service.ReleasePendingLoads();
+			}
 		}
 
 		[Theory]
@@ -325,14 +350,31 @@ namespace Microsoft.Maui.DeviceTests
 			return (Task)method.Invoke(mapView, new object[] { view, pin });
 		}
 
-		static void MapPinsIncrementally(IMapHandler handler, IMap map)
+		static void MapPinsIncrementally(IMapHandler handler, IMap map, HashSet<IntPtr> mappedAnnotationHandles)
 		{
+			var currentAnnotationHandles = new HashSet<IntPtr>();
+			foreach (IMapPin pin in map.Pins)
+			{
+				if (pin.MarkerId is IMKAnnotation annotation)
+					currentAnnotationHandles.Add(annotation.Handle);
+			}
+
+			foreach (var annotation in handler.PlatformView.Annotations ?? Array.Empty<IMKAnnotation>())
+			{
+				if (mappedAnnotationHandles.Contains(annotation.Handle) && !currentAnnotationHandles.Contains(annotation.Handle))
+				{
+					handler.PlatformView.RemoveAnnotation(annotation);
+					mappedAnnotationHandles.Remove(annotation.Handle);
+				}
+			}
+
 			foreach (IMapPin pin in map.Pins)
 			{
 				if (pin.ToHandler(handler.MauiContext!).PlatformView is IMKAnnotation annotation)
 				{
 					pin.MarkerId = annotation;
-					handler.PlatformView.AddAnnotation(annotation);
+					if (mappedAnnotationHandles.Add(annotation.Handle))
+						handler.PlatformView.AddAnnotation(annotation);
 				}
 			}
 		}
