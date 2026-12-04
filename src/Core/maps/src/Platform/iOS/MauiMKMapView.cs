@@ -404,8 +404,10 @@ namespace Microsoft.Maui.Maps.Platform
 			if (handler?.MauiContext == null ||
 				!IsPinOnMap(pin) ||
 				pin.ImageSource is not { } requestedSource ||
-				!_pinImageSourceVersions.TryGetValue(pin, out var requestedVersion))
+				!_pinImageSourceVersions.TryGetValue(pin, out var imageSourceVersion))
 				return;
+
+			var requestedVersion = imageSourceVersion.Value;
 
 			// Capture the annotation and requested source before the async operation, to detect both
 			// view reuse and a newer ImageSource change that started while this load was in flight.
@@ -420,7 +422,7 @@ namespace Microsoft.Maui.Maps.Platform
 					!IsPinOnMap(pin) ||
 					!ReferenceEquals(pin.ImageSource, requestedSource) ||
 					!_pinImageSourceVersions.TryGetValue(pin, out var currentVersion) ||
-					requestedVersion.Value != currentVersion.Value)
+					requestedVersion != currentVersion.Value)
 					return;
 
 				if (result?.Value is UIImage image)
@@ -591,16 +593,9 @@ namespace Microsoft.Maui.Maps.Platform
 
 		bool IsPinOnMap(IMapPin pin)
 		{
-			if (!_handlerRef.TryGetTarget(out IMapHandler? handler) || handler?.VirtualView is not { } map)
-				return false;
-
-			foreach (IMapPin mapPin in map.Pins)
-			{
-				if (ReferenceEquals(mapPin, pin))
-					return true;
-			}
-
-			return false;
+			return _handlerRef.TryGetTarget(out IMapHandler? handler) &&
+				handler?.VirtualView is { } map &&
+				ReferenceEquals(pin.Parent, map);
 		}
 
 		sealed class PinImageSourceVersion

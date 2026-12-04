@@ -244,6 +244,13 @@ namespace Microsoft.Maui.DeviceTests
 
 					var annotationView = platformView.ViewForAnnotation(annotation);
 					Assert.NotNull(annotationView);
+					var existingImageHandle = annotationView!.Image?.Handle;
+
+					pin.ImageSource = new FontImageSource { Glyph = "X", Color = Colors.Blue };
+					var loadStartedByUpdate = service.Loads.Count;
+					Assert.True(loadStartedByUpdate > 0);
+					var pendingApply = ApplyPinImage(platformView, annotationView, pin);
+					Assert.Equal(loadStartedByUpdate + 1, service.Loads.Count);
 
 					map.Pins.Remove(pin);
 					await AssertEventually(
@@ -251,10 +258,9 @@ namespace Microsoft.Maui.DeviceTests
 						timeout: 5000,
 						message: "Timed out waiting for the incrementally removed pin's annotation to be removed.");
 
-					pin.ImageSource = new FontImageSource { Glyph = "X", Color = Colors.Blue };
-					var apply = ApplyPinImage(platformView, annotationView!, pin);
-					Assert.Empty(service.Loads);
-					await apply.WaitAsync(TimeSpan.FromSeconds(5));
+					service.Complete(loadStartedByUpdate, UIImage.FromBundle("black.png"));
+					await pendingApply.WaitAsync(TimeSpan.FromSeconds(5));
+					Assert.Equal(existingImageHandle, annotationView.Image?.Handle);
 				});
 			}
 			finally
