@@ -129,7 +129,11 @@ internal static class MemberResolver
 		if (compilation != null)
 		{
 			if (onThis || onDataType)
-				conflictsWithStatic = ResolvesToType(compilation, rootIdentifier, GetContainingNamespace(thisType));
+			{
+				var memberType = GetSameNamedMemberType(onThis ? thisType : dataType, rootIdentifier);
+				conflictsWithStatic = (memberType == null || !IsSameNamedTypeInScope(memberType, thisType, compilation))
+					&& ResolvesToType(compilation, rootIdentifier, GetContainingNamespace(thisType));
+			}
 			else
 				resolvesToStaticType = StartsWithTypeReference(compilation, trimmed, GetContainingNamespace(thisType));
 		}
@@ -465,5 +469,69 @@ internal static class MemberResolver
 		}
 
 		return false;
+	}
+
+	internal static ITypeSymbol? GetSameNamedMemberType(ITypeSymbol? type, string memberName)
+	{
+		if (type == null)
+		{
+			return null;
+		}
+
+		foreach (var member in type.GetAllMembers(memberName, context: null))
+		{
+			var memberType = member switch
+			{
+				IPropertySymbol property => property.Type,
+				IFieldSymbol field => field.Type,
+				_ => null,
+			};
+			if (memberType != null)
+			{
+				return memberType.Name == memberName ? memberType : null;
+			}
+		}
+
+		return null;
+	}
+
+	internal static bool IsSameNamedTypeInScope(ITypeSymbol type, ITypeSymbol? rootType, Compilation compilation)
+	{
+		if (rootType == null)
+		{
+			return false;
+		}
+
+		for (var current = rootType as INamedTypeSymbol; current != null; current = current.ContainingType)
+		{
+			var nested = current.GetTypeMembers(type.Name).Where(candidate => candidate.Arity == 0).ToArray();
+			if (nested.Length > 0)
+			{
+				return nested.Length == 1 && SymbolEqualityComparer.Default.Equals(nested[0], type);
+			}
+		}
+
+		for (var ns = rootType.ContainingNamespace; ns != null; ns = ns.ContainingNamespace)
+		{
+			var namespaceName = GetNamespaceName(ns);
+			var candidate = compilation.GetTypeByMetadataName(namespaceName == null ? type.Name : $"{namespaceName}.{type.Name}");
+			if (candidate != null)
+			{
+				return SymbolEqualityComparer.Default.Equals(candidate, type);
+			}
+		}
+
+		var globalUsings = GetGlobalUsingScope(compilation);
+		if (globalUsings.Aliases.TryGetValue(type.Name, out var alias))
+		{
+			return SymbolEqualityComparer.Default.Equals(alias, type);
+		}
+
+		var candidates = globalUsings.Namespaces
+			.Select(ns => compilation.GetTypeByMetadataName($"{ns}.{type.Name}"))
+			.Where(candidate => candidate != null)
+			.Distinct(SymbolEqualityComparer.Default)
+			.ToArray();
+		return candidates.Length == 1 && SymbolEqualityComparer.Default.Equals(candidates[0], type);
 	}
 }

@@ -140,6 +140,49 @@ public partial class TestPage : ContentPage
 	}
 
 	[Fact]
+	public void SameNamedEnumConstantChange_EmitsValueInsteadOfBinding()
+	{
+		var xamlV1 =
+"""
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:local="clr-namespace:TestApp"
+             x:Class="TestApp.EnumPage"
+             x:DataType="local:EnumViewModel">
+    <Label Text="{Mood}" />
+</ContentPage>
+""";
+		var xamlV2 = xamlV1.Replace("{Mood}", "{Mood.Happy}", StringComparison.Ordinal);
+		var code =
+"""
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Xaml;
+
+namespace TestApp;
+
+public enum Mood { Happy, Sad }
+public class EnumViewModel { public Mood Mood { get; set; } }
+
+[XamlProcessing(XamlInflator.SourceGen)]
+public partial class EnumPage : ContentPage
+{
+	public EnumPage() => InitializeComponent();
+}
+""";
+
+		RunGenerator(xamlV1, code, enableIncrementalHotReload: true);
+		var (result, _) = RunGenerator(xamlV2, code, enableIncrementalHotReload: true);
+
+		var ucSource = GetUCSource(result);
+		Assert.NotNull(ucSource);
+		Assert.Contains("RemoveBinding(", ucSource, StringComparison.Ordinal);
+		Assert.Contains("global::TestApp.Mood.Happy", ucSource, StringComparison.Ordinal);
+		Assert.Contains("SetValue(", ucSource, StringComparison.Ordinal);
+		Assert.DoesNotContain("SetBinding(", ucSource, StringComparison.Ordinal);
+	}
+
+	[Fact]
 	public void CSharpExpression_MethodCallChange_GeneratesUC()
 	{
 		var xamlV1 =

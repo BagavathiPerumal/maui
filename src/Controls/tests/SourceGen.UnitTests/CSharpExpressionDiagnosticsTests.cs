@@ -604,6 +604,119 @@ public partial class NullConditionalPage : ContentPage
 	}
 
 	[Fact]
+	public void NullConditionalMembers_UseNestedPropertiesAndHandlers()
+	{
+		var xaml =
+"""
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:local="clr-namespace:TestApp"
+             x:Class="TestApp.ConditionalMemberPage"
+             x:DataType="local:ConditionalMemberViewModel">
+    <VerticalStackLayout>
+        <Label IsVisible="{Child?.Name != null}" />
+        <Label Text="{Child?.Name ?? '(none)'}" />
+        <Label Text="{Child?.Friend?.Name ?? '(none)'}" />
+    </VerticalStackLayout>
+</ContentPage>
+""";
+
+		var codeBehind =
+"""
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Xaml;
+
+namespace TestApp;
+
+public class Person
+{
+	public string? Name { get; set; }
+	public Person? Friend { get; set; }
+}
+
+public class ConditionalMemberViewModel
+{
+	public string? Name { get; set; }
+	public Person? Friend { get; set; }
+	public Person? Child { get; set; }
+}
+
+[XamlProcessing(XamlInflator.SourceGen)]
+public partial class ConditionalMemberPage : ContentPage
+{
+	public ConditionalMemberPage() => InitializeComponent();
+}
+""";
+
+		var (result, output) = RunGenerator(xaml, codeBehind);
+
+		Assert.Empty(result.Diagnostics);
+		Assert.NotNull(output);
+		Assert.Contains("__source.Child?.Name != null", output, StringComparison.Ordinal);
+		Assert.Contains("__source.Child?.Name ?? \"(none)\"", output, StringComparison.Ordinal);
+		Assert.Contains("__source.Child?.Friend?.Name ?? \"(none)\"", output, StringComparison.Ordinal);
+		Assert.Contains("new(static __source => __source, \"Child\")", output, StringComparison.Ordinal);
+		Assert.Contains("new(static __source => __source.Child, \"Name\")", output, StringComparison.Ordinal);
+		Assert.Contains("new(static __source => __source.Child, \"Friend\")", output, StringComparison.Ordinal);
+		Assert.Contains("new(static __source => __source.Child?.Friend, \"Name\")", output, StringComparison.Ordinal);
+		Assert.DoesNotContain("__source.Child?.__source", output, StringComparison.Ordinal);
+		Assert.DoesNotContain("new(static __source => __source, \"Name\")", output, StringComparison.Ordinal);
+	}
+
+	[Fact]
+	public void SameNamedEnumProperty_ResolvesStaticAndInstanceMembers()
+	{
+		var xaml =
+"""
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:local="clr-namespace:TestApp"
+             x:Class="TestApp.EnumMemberPage"
+             x:DataType="local:EnumMemberViewModel">
+    <VerticalStackLayout>
+        <Label IsVisible="{Mood == Mood.Happy}" />
+        <Label Text="{Mood.ToString()}" />
+        <Label Text="{Mood.Happy}" />
+    </VerticalStackLayout>
+</ContentPage>
+""";
+
+		var codeBehind =
+"""
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Xaml;
+
+namespace TestApp;
+
+public enum Mood { Happy, Sad }
+
+public class EnumMemberViewModel
+{
+	public Mood Mood { get; set; }
+}
+
+[XamlProcessing(XamlInflator.SourceGen)]
+public partial class EnumMemberPage : ContentPage
+{
+	public EnumMemberPage() => InitializeComponent();
+}
+""";
+
+		var (result, output) = RunGenerator(xaml, codeBehind);
+
+		Assert.Empty(result.Diagnostics);
+		Assert.NotNull(output);
+		Assert.Contains("__source.Mood == global::TestApp.Mood.Happy", output, StringComparison.Ordinal);
+		Assert.Contains("__source.Mood.ToString()", output, StringComparison.Ordinal);
+		Assert.Contains("new(static __source => __source, \"Mood\")", output, StringComparison.Ordinal);
+		Assert.DoesNotContain("__source.Mood.Happy", output, StringComparison.Ordinal);
+		Assert.DoesNotContain("new(static __source => __source.Mood, \"Happy\")", output, StringComparison.Ordinal);
+		Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(output, @"\bSetBinding\s*\(").Count);
+	}
+
+	[Fact]
 	public void AsyncLambdaEventHandler_ReportsMAUIX2013()
 	{
 		// Async lambdas are not supported for event handlers

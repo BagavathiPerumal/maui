@@ -2826,6 +2826,15 @@ static class UpdateComponentCodeWriter
 		expressionCode = CSharpExpressionHelpers.TransformAttachedProperties(expressionCode);
 		var setBindingTarget = isRoot ? "this" : $"(({ownerType.ToFQDisplayString()}){targetAccessor}!)";
 
+		var analysis = ExpressionAnalyzer.Analyze(expressionCode, "__source", dataTypeSymbol, rootType, compilation);
+		if (analysis.HasQualifiedStaticMembers && !analysis.HasBindingProperties && !analysis.HasLocalCaptures)
+		{
+			var value = CSharpExpressionHelpers.TransformQuotesWithSemantics(analysis.TransformedExpression, compilation, rootType);
+			codeWriter.WriteLine($"{setBindingTarget}.RemoveBinding({bpName});");
+			codeWriter.WriteLine($"{setBindingTarget}.SetValue({bpName}, {value});");
+			return true;
+		}
+
 		SetPropertyHelpers.SetExpressionBindingForUC(codeWriter, setBindingTarget, bpName, expressionCode, dataTypeSymbol, rootType, compilation);
 		return true;
 	}

@@ -980,6 +980,12 @@ static class SetPropertyHelpers
 			return false;
 		}
 
+		if (analysis.HasQualifiedStaticMembers && !analysis.HasBindingProperties && !analysis.HasLocalCaptures)
+		{
+			vn.Value = new Expression(analysis.TransformedExpression);
+			return false;
+		}
+
 		// If we have binding handlers, this needs a TypedBinding
 		// This covers complex expressions like (Price * TaxRate) where MemberResolver returns Neither
 		if (analysis.HasBindingProperties)
