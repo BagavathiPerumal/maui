@@ -191,6 +191,65 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 		}
 
 		[Fact]
+		public void ActiveImageCellWithNullContextPreventsPinAdoption()
+		{
+			var source = new FontImageSource { Glyph = "X" };
+			source.SetBinding(FontImageSource.ColorProperty, nameof(PinItem.Color));
+			var cell = new ImageCell { ImageSource = source };
+			var originalColor = source.Color;
+
+			Assert.Null(cell.BindingContext);
+			Assert.Null(source.BindingContext);
+			Assert.Null(source.Parent);
+
+			var pin = new Pin { BindingContext = new PinItem(), ImageSource = source };
+
+			Assert.Same(source, pin.ImageSource);
+			Assert.Null(source.Parent);
+			Assert.Null(source.BindingContext);
+			Assert.Equal(originalColor, source.Color);
+			Assert.Same(source, cell.ImageSource);
+		}
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void PinImageSourceDynamicResourceKeepsApplicationLookup(bool assignResourceAfterImageSource)
+		{
+			var previousApplication = Application.Current;
+			try
+			{
+				var application = new Application();
+				const string colorKey = "PinColor";
+				application.Resources[colorKey] = Colors.Blue;
+				var item = new PinItem();
+				var pin = new Pin { Label = "Pin", BindingContext = item };
+				var map = new Map { Pins = { pin } };
+				map.Resources[colorKey] = Colors.Red;
+				var source = new FontImageSource { Glyph = "X" };
+
+				if (assignResourceAfterImageSource)
+					pin.ImageSource = source;
+
+				source.SetDynamicResource(FontImageSource.ColorProperty, colorKey);
+				Assert.Equal(Colors.Blue, source.Color);
+
+				if (!assignResourceAfterImageSource)
+					pin.ImageSource = source;
+
+				Assert.Equal(Colors.Blue, source.Color);
+				Assert.Same(item, source.BindingContext);
+
+				map.Resources[colorKey] = Colors.Green;
+				Assert.Equal(Colors.Blue, source.Color);
+			}
+			finally
+			{
+				Application.Current = previousApplication;
+			}
+		}
+
+		[Fact]
 		public void SharedImageCellSourceKeepsItsBindingContext()
 		{
 			var source = new FontImageSource { Glyph = "X" };
@@ -228,17 +287,18 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			Assert.Equal(0, pinNotifications);
 		}
 
-		[Fact]
-		public void PinFirstImageCellSourceKeepsItsBindingContext()
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void PinFirstImageCellSourceKeepsItsBindingContext(bool sameContext)
 		{
 			var source = new FontImageSource { Glyph = "X" };
 			source.SetBinding(FontImageSource.ColorProperty, nameof(PinItem.Color));
-			var pin = new Pin { BindingContext = new PinItem(), ImageSource = source };
 			var cellItem = new PinItem();
 			cellItem.Select();
+			var pin = new Pin { BindingContext = sameContext ? cellItem : new PinItem(), ImageSource = source };
 			var cell = new ImageCell { BindingContext = cellItem, ImageSource = source };
 
-			Assert.Same(pin, source.Parent);
 			Assert.Same(cellItem, source.BindingContext);
 			Assert.Equal(Colors.Red, source.Color);
 
@@ -254,24 +314,88 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 		}
 
 		[Fact]
+		public void ImageSourceBindingContextBindingFollowsPinContext()
+		{
+			var source = new FontImageSource { Glyph = "X" };
+			source.SetBinding(BindableObject.BindingContextProperty, nameof(PinImageContext.Appearance));
+			source.SetBinding(FontImageSource.ColorProperty, nameof(PinItem.Color));
+			var first = new PinItem();
+			var second = new PinItem();
+			second.Select();
+			var pin = new Pin { BindingContext = new PinImageContext(first), ImageSource = source };
+
+			Assert.Same(first, source.BindingContext);
+			Assert.Equal(Colors.Blue, source.Color);
+
+			Assert.PropertyChanged(pin, nameof(Pin.ImageSource), () => pin.BindingContext = new PinImageContext(second));
+			Assert.Same(second, source.BindingContext);
+			Assert.Equal(Colors.Red, source.Color);
+
+			pin.ImageSource = null;
+			Assert.Null(source.BindingContext);
+		}
+
+		sealed record PinImageContext(PinItem Appearance);
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void ImageSourceSelfBindingClearsWithInheritedContext(bool detachImageSource)
+		{
+			var source = new FontImageSource { Glyph = "X" };
+			var defaultColor = source.Color;
+			source.SetBinding(BindableObject.BindingContextProperty, ".");
+			source.SetBinding(FontImageSource.ColorProperty, nameof(PinItem.Color));
+			var item = new PinItem();
+			var pin = new Pin { BindingContext = item, ImageSource = source };
+
+			Assert.Same(item, source.BindingContext);
+			Assert.Equal(Colors.Blue, source.Color);
+
+			if (detachImageSource)
+				pin.ImageSource = null;
+			else
+				pin.BindingContext = null;
+
+			Assert.Null(source.BindingContext);
+			Assert.Equal(defaultColor, source.Color);
+			item.Select();
+			Assert.Equal(defaultColor, source.Color);
+		}
+
+		[Fact]
+		public void PinCanInheritContextAfterImageCellReleasesSource()
+		{
+			var source = new FontImageSource { Glyph = "X" };
+			source.SetBinding(FontImageSource.ColorProperty, nameof(PinItem.Color));
+			var cell = new ImageCell { ImageSource = source };
+			cell.ImageSource = null;
+
+			var item = new PinItem();
+			var pin = new Pin { BindingContext = item, ImageSource = source };
+			Assert.PropertyChanged(pin, nameof(Pin.ImageSource), item.Select);
+			Assert.Equal(Colors.Red, source.Color);
+		}
+
+		[Fact]
 		public void SharedPinSourceKeepsItsFirstPinAsOwner()
 		{
 			var source = new FontImageSource { Glyph = "X" };
 			source.SetBinding(FontImageSource.ColorProperty, nameof(PinItem.Color));
-			var ownerItem = new PinItem();
-			var owner = new Pin { BindingContext = ownerItem, ImageSource = source };
+			var owner = new Pin { ImageSource = source };
 			var otherItem = new PinItem();
 			otherItem.Select();
 			var otherPin = new Pin { BindingContext = otherItem, ImageSource = source };
 
-			Assert.Same(owner, source.Parent);
+			Assert.Null(source.BindingContext);
+			var ownerItem = new PinItem();
+			owner.BindingContext = ownerItem;
 			Assert.Same(ownerItem, source.BindingContext);
 			Assert.Equal(Colors.Blue, source.Color);
 
 			var nextOtherItem = new PinItem();
 			nextOtherItem.Select();
 			otherPin.BindingContext = nextOtherItem;
-			Assert.Same(owner, source.Parent);
 			Assert.Same(ownerItem, source.BindingContext);
 			Assert.Equal(Colors.Blue, source.Color);
 
@@ -280,7 +404,6 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			Assert.Equal(Colors.Red, source.Color);
 
 			otherPin.ImageSource = new FontImageSource { Glyph = "Y" };
-			Assert.Same(owner, source.Parent);
 			Assert.Same(ownerItem, source.BindingContext);
 			int otherNotifications = 0;
 			otherPin.PropertyChanged += (_, args) =>
