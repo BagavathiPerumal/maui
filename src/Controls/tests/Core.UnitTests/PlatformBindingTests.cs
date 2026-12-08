@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.Maui.Controls.Internals;
 using Microsoft.Maui.Dispatching;
@@ -19,7 +20,14 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 		public IList<MockPlatformView> SubViews { get; set; }
 		public string Foo
 		{
-			get => _foo;
+			get
+			{
+				if (FooGetException != null)
+				{
+					throw FooGetException;
+				}
+				return _foo;
+			}
 			set
 			{
 				_foo = value;
@@ -27,6 +35,7 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			}
 		}
 
+		internal Exception FooGetException { get; set; }
 		internal event Action<string> FooSet;
 
 		public int Bar { get; set; }
@@ -383,6 +392,36 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			Assert.Same(expectedException, actualException);
 			Assert.True(listener.IsDetached);
 			Assert.Equal(0, listener.SubscriberCount);
+		}
+
+		[Fact]
+		public void ThrowingNativePropertyGetterDetachesNewListenerAndPreservesPreviousBinding()
+		{
+			var platformView = new MockPlatformView { Foo = "original" };
+			var vm = new MockVMForNativeBindingReplacement { First = "first", Second = "second" };
+			platformView.SetBindingContext(vm);
+			var existingListener = new MockPlatformBindingListener();
+			platformView.SetBinding("Foo", new Binding(nameof(vm.First), BindingMode.TwoWay), existingListener);
+
+			var newListener = new MockPlatformBindingListener();
+			var expectedException = new InvalidOperationException("Native getter failed.");
+			platformView.FooGetException = expectedException;
+
+			var actualException = Assert.Throws<TargetInvocationException>(() =>
+				platformView.SetBinding("Foo", new Binding(nameof(vm.Second), BindingMode.TwoWay), newListener));
+
+			Assert.Same(expectedException, actualException.InnerException);
+			Assert.True(newListener.IsDetached);
+			Assert.Equal(0, newListener.SubscriberCount);
+			Assert.False(existingListener.IsDetached);
+			Assert.Equal(1, existingListener.SubscriberCount);
+
+			platformView.FooGetException = null;
+			platformView.Foo = "updated";
+			existingListener.FireINPC(platformView, "Foo");
+
+			Assert.Equal("updated", vm.First);
+			Assert.Equal("second", vm.Second);
 		}
 
 		[Fact]

@@ -44,38 +44,47 @@ namespace Microsoft.Maui.Controls.Internals
 			if (IsNullOrEmpty(targetProperty))
 				throw new ArgumentNullException(nameof(targetProperty));
 
+			propertyChanged = propertyChanged ?? target as INotifyPropertyChanged;
 			var binding = bindingBase as Binding;
 			var proxy = BindableObjectProxy<TPlatformView>.BindableObjectProxies.GetValue(target, (TPlatformView key) => new BindableObjectProxy<TPlatformView>(key));
 			BindableProperty bindableProperty;
 			var isRebinding = proxy.StringBindings.TryGetValue(targetProperty, out var previousBinding);
-			var currentNativeValue = isRebinding
-				? target.GetType().GetProperty(targetProperty)?.GetMethod.Invoke(target, Array.Empty<object>())
-				: null;
+			object currentNativeValue;
 			BindableObjectProxy<TPlatformView>.NativeBindingDefaultValue defaultValue;
-			if (isRebinding)
+			try
 			{
-				previousBinding.Detach();
-				proxy.RemoveBinding(previousBinding.BindableProperty);
-				bindableProperty = previousBinding.BindableProperty;
-				defaultValue = previousBinding.DefaultValue;
-				defaultValue.Value = currentNativeValue;
-				proxy.StringBindings.Remove(targetProperty);
+				currentNativeValue = isRebinding
+					? target.GetType().GetProperty(targetProperty)?.GetMethod.Invoke(target, Array.Empty<object>())
+					: null;
+				if (isRebinding)
+				{
+					previousBinding.Detach();
+					proxy.RemoveBinding(previousBinding.BindableProperty);
+					bindableProperty = previousBinding.BindableProperty;
+					defaultValue = previousBinding.DefaultValue;
+					defaultValue.Value = currentNativeValue;
+					proxy.StringBindings.Remove(targetProperty);
 
-				// Reset only the proxy cache; property-change callbacks would write intermediate values to the native view.
-				var context = proxy.GetContext(bindableProperty);
-				context.Values = default;
-				context.Values.SetValue(SetterSpecificity.DefaultValue, currentNativeValue);
+					// Reset only the proxy cache; property-change callbacks would write intermediate values to the native view.
+					var context = proxy.GetContext(bindableProperty);
+					context.Values = default;
+					context.Values.SetValue(SetterSpecificity.DefaultValue, currentNativeValue);
+				}
+				else
+				{
+					var targetPropertyInfo = target.GetType().GetProperty(targetProperty);
+					var propertyType = targetPropertyInfo?.PropertyType;
+					var initialValue = targetPropertyInfo?.GetMethod.Invoke(target, Array.Empty<object>());
+					defaultValue = new BindableObjectProxy<TPlatformView>.NativeBindingDefaultValue(initialValue);
+					bindableProperty = CreateBindableProperty(targetProperty, propertyType, defaultValue);
+				}
 			}
-			else
+			catch
 			{
-				var targetPropertyInfo = target.GetType().GetProperty(targetProperty);
-				var propertyType = targetPropertyInfo?.PropertyType;
-				var initialValue = targetPropertyInfo?.GetMethod.Invoke(target, Array.Empty<object>());
-				defaultValue = new BindableObjectProxy<TPlatformView>.NativeBindingDefaultValue(initialValue);
-				bindableProperty = CreateBindableProperty(targetProperty, propertyType, defaultValue);
+				DetachListener(propertyChanged);
+				throw;
 			}
 
-			propertyChanged = propertyChanged ?? target as INotifyPropertyChanged;
 			PropertyChangedEventHandler propertyChangedHandler = null;
 			if (binding != null && binding.Mode != BindingMode.OneWay && propertyChanged != null)
 			{
@@ -118,17 +127,7 @@ namespace Microsoft.Maui.Controls.Internals
 					}
 				}
 
-				if (propertyChanged is IPlatformBindingListener listener)
-				{
-					try
-					{
-						listener.Detach();
-					}
-					catch (Exception cleanupException)
-					{
-						MauiLogger<BindableObject>.Log(LogLevel.Error, cleanupException, "Failed to detach native property listener after binding setup failed.");
-					}
-				}
+				DetachListener(propertyChanged);
 
 				try
 				{
@@ -181,6 +180,21 @@ namespace Microsoft.Maui.Controls.Internals
 			static void SetValueFromRenderer(BindableObject bindable, BindableProperty property, object value)
 			{
 				bindable.SetValue(property, value);
+			}
+
+			static void DetachListener(INotifyPropertyChanged propertyChanged)
+			{
+				if (propertyChanged is not IPlatformBindingListener listener)
+					return;
+
+				try
+				{
+					listener.Detach();
+				}
+				catch (Exception cleanupException)
+				{
+					MauiLogger<BindableObject>.Log(LogLevel.Error, cleanupException, "Failed to detach native property listener after binding setup failed.");
+				}
 			}
 		}
 
