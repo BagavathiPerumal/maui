@@ -24,7 +24,7 @@ namespace Microsoft.Maui.Maps.Platform
 
 		UILongPressGestureRecognizer? _mapLongClickedGestureRecognizer;
 		HashSet<IMapElement>? _trackedMapElements;
-		readonly Dictionary<IMapPin, long> _pinImageSourceVersions = new(ReferenceEqualityComparer.Instance);
+		readonly ConditionalWeakTable<IMapPin, PinImageSourceVersion> _pinImageSourceVersions = new();
 		long _nextPinImageSourceVersion;
 		const int MaxIconCacheSize = 64;
 		readonly IconCache<UIImage> _iconCache = new(MaxIconCacheSize, image => image.Dispose());
@@ -349,11 +349,26 @@ namespace Microsoft.Maui.Maps.Platform
 		// applies the current ImageSource when they appear.
 		internal void UpdatePinImage(IMapPin pin)
 		{
+			if (!IsPinOnMap(pin))
+			{
+				_pinImageSourceVersions.Remove(pin);
+				return;
+			}
+
 			var annotation = pin.MarkerId as IMKAnnotation;
 			var view = annotation is null ? null : ViewForAnnotation(annotation);
 			// An incremental mapper and a custom annotation delegate can both skip our registration.
-			if (view is not null || _pinImageSourceVersions.ContainsKey(pin))
-				_pinImageSourceVersions[pin] = ++_nextPinImageSourceVersion;
+			if (view is not null || _pinImageSourceVersions.TryGetValue(pin, out _))
+			{
+				if (_pinImageSourceVersions.TryGetValue(pin, out var imageSourceVersion))
+				{
+					imageSourceVersion.Value = ++_nextPinImageSourceVersion;
+				}
+				else
+				{
+					EnsurePinImageSourceVersion(pin);
+				}
+			}
 
 			if (annotation is null || view is null)
 				return;
@@ -395,9 +410,12 @@ namespace Microsoft.Maui.Maps.Platform
 		{
 			_handlerRef.TryGetTarget(out IMapHandler? handler);
 			if (handler?.MauiContext == null ||
+				!IsPinOnMap(pin) ||
 				pin.ImageSource is not { } requestedSource ||
-				!_pinImageSourceVersions.TryGetValue(pin, out var requestedVersion))
+				!_pinImageSourceVersions.TryGetValue(pin, out var imageSourceVersion))
 				return;
+
+			var requestedVersion = imageSourceVersion.Value;
 
 			// Capture the annotation and requested source before the async operation, to detect both
 			// view reuse and a newer ImageSource change that started while this load was in flight.
@@ -409,9 +427,10 @@ namespace Microsoft.Maui.Maps.Platform
 				// Drop this load if the view was disposed/released, reused, or the pin's ImageSource changed since.
 				if (annotationView.Handle == IntPtr.Zero ||
 					annotationView.Annotation != targetAnnotation ||
+					!IsPinOnMap(pin) ||
 					!ReferenceEquals(pin.ImageSource, requestedSource) ||
 					!_pinImageSourceVersions.TryGetValue(pin, out var currentVersion) ||
-					requestedVersion != currentVersion)
+					requestedVersion != currentVersion.Value)
 					return;
 
 				if (result?.Value is UIImage image)
@@ -553,9 +572,9 @@ namespace Microsoft.Maui.Maps.Platform
 				return;
 
 			// Don't recycle generations: MapKit can reuse the view for the same annotation.
-			_pinImageSourceVersions.Clear();
 			foreach (IMapPin pin in pins)
 			{
+				_pinImageSourceVersions.Remove(pin);
 				EnsurePinImageSourceVersion(pin);
 			}
 
@@ -576,8 +595,24 @@ namespace Microsoft.Maui.Maps.Platform
 
 		void EnsurePinImageSourceVersion(IMapPin pin)
 		{
-			if (!_pinImageSourceVersions.ContainsKey(pin))
-				_pinImageSourceVersions.Add(pin, ++_nextPinImageSourceVersion);
+			if (!_pinImageSourceVersions.TryGetValue(pin, out _))
+			{
+				_pinImageSourceVersions.Add(pin, new PinImageSourceVersion(++_nextPinImageSourceVersion));
+			}
+		}
+
+		bool IsPinOnMap(IMapPin pin)
+		{
+			return _handlerRef.TryGetTarget(out IMapHandler? handler) &&
+				handler?.VirtualView is { } map &&
+				ReferenceEquals(pin.Parent, map);
+		}
+
+		sealed class PinImageSourceVersion
+		{
+			public PinImageSourceVersion(long value) => Value = value;
+
+			public long Value;
 		}
 
 		internal void ClearMapElements()
