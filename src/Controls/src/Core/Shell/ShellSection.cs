@@ -604,7 +604,7 @@ namespace Microsoft.Maui.Controls
 							expectedAfterRemoval.RemoveAt(j);
 							OnRemovePage(snapshot[j]);
 							if (!ReferenceEquals(sourceStack, _navStack) ||
-								!sourceStack.SequenceEqual(expectedAfterRemoval, ReferenceEqualityComparer.Instance) ||
+								!StacksEqualByReference(sourceStack, expectedAfterRemoval) ||
 								Navigation.ModalStack.Count != 0)
 								return prepared;
 						}
@@ -625,7 +625,7 @@ namespace Microsoft.Maui.Controls
 
 			// Retained callbacks must see the real replacement stack. If a native push
 			// is needed, let GoToAsync deliver them after the tab is selected and built.
-			if (stack.Count != routes.Count + 1 || !ReferenceEquals(stack[^1], sourceStack[^1]) ||
+			if (stack.Count != routes.Count + 1 || !ReferenceEquals(stack[stack.Count - 1], sourceStack[sourceStack.Count - 1]) ||
 				Navigation.ModalStack.Count != 0 || (snapshot != null && SourceStackChanged()))
 				return prepared;
 
@@ -648,7 +648,8 @@ namespace Microsoft.Maui.Controls
 
 				for (int i = snapshot.Length - 2; i > 0; i--)
 				{
-					if (!ReferenceEquals(sourceStack, _navStack) || !ReferenceEquals(sourceStack[^1], stack[^1]))
+					if (!ReferenceEquals(sourceStack, _navStack) ||
+						!ReferenceEquals(sourceStack[sourceStack.Count - 1], stack[stack.Count - 1]))
 						return prepared;
 
 					if (!stack.Contains(snapshot[i]))
@@ -660,7 +661,7 @@ namespace Microsoft.Maui.Controls
 			for (int i = 0; i < routes.Count; i++)
 			{
 				if (!ReferenceEquals(sourceStack, _navStack) ||
-					!sourceStack.SequenceEqual(expectedStack, ReferenceEqualityComparer.Instance) ||
+					!StacksEqualByReference(sourceStack, expectedStack) ||
 					Navigation.ModalStack.Count != 0)
 					break;
 
@@ -682,7 +683,7 @@ namespace Microsoft.Maui.Controls
 
 			bool SourceStackChanged() =>
 				!ReferenceEquals(sourceStack, _navStack) ||
-				!sourceStack.SequenceEqual(snapshot, ReferenceEqualityComparer.Instance);
+				!StacksEqualByReference(sourceStack, snapshot);
 
 			bool ContainsRetainedRoute(int firstRoute, int startIndex)
 			{
@@ -696,6 +697,18 @@ namespace Microsoft.Maui.Controls
 
 				return false;
 			}
+		}
+
+		internal static bool StacksEqualByReference(IReadOnlyList<Page> first, IReadOnlyList<Page> second)
+		{
+			if (first.Count != second.Count)
+				return false;
+
+			for (int i = 0; i < first.Count; i++)
+				if (!ReferenceEquals(first[i], second[i]))
+					return false;
+
+			return true;
 		}
 
 		internal async Task GoToAsync(ShellNavigationRequest request, ShellRouteParameters queryData, IServiceProvider services, bool? animate, bool isRelativePopping, bool reconcileMoreStack = false, (Page Page, bool Created)[] preparedPages = null)

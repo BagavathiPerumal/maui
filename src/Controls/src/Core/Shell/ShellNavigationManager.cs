@@ -237,11 +237,17 @@ namespace Microsoft.Maui.Controls
 						Routing.GetRoute(stack[nextRouteIndex + 1]) == routes[nextRouteIndex])
 						nextRouteIndex++;
 
-					if (nextRouteIndex < routes.Count &&
+					if (modalCount == 0 && nextRouteIndex > 0)
+					{
+						// Let GoToAsync prune the old suffix before delivering queries or presenting a modal.
+						extendsRetainedMoreStack = true;
+						deferGlobalRouteUntilMoreTabIsSelected = false;
+					}
+					else if (nextRouteIndex < routes.Count &&
 						(modalCount == 0 ? CanProbeMoreRoute(stack, routes, nextRouteIndex) : nextRouteIndex == nonModalCount - 1))
 					{
 						var page = nextActiveSection.CreateGlobalRoutePage(navigationRequest, nextRouteIndex, parameters, _shell.FindMauiContext()?.Services);
-						preparedPages = new (Page, bool)[routes.Count];
+						preparedPages ??= new (Page, bool)[routes.Count];
 						preparedPages[nextRouteIndex] = (page, true);
 						// Route creation and query callbacks can change the destination stack.
 						var currentStack = nextActiveSection.Stack;
@@ -251,13 +257,9 @@ namespace Microsoft.Maui.Controls
 							StackStartsWithGlobalRoutes(currentStack, routes, nextRouteIndex) &&
 							(modalCount == 0
 								? CanProbeMoreRoute(currentStack, routes, nextRouteIndex)
-								: BuildFlattenedNavigationStack(currentStack, currentModalStack).SequenceEqual(stack, ReferenceEqualityComparer.Instance));
+								: ShellSection.StacksEqualByReference(BuildFlattenedNavigationStack(currentStack, currentModalStack), stack));
 						bool isModal = ShellSection.IsModal(page);
-						// A populated prefix can be extended or have its top replaced on its owning controller.
-						extendsRetainedMoreStack = stackStillMatches && modalCount == 0 && !isModal && nextRouteIndex > 0 &&
-							(nextRouteIndex == nonModalCount - 1 ||
-								(nextRouteIndex == nonModalCount - 2 && nextRouteIndex == routes.Count - 1));
-						deferGlobalRouteUntilMoreTabIsSelected = !stackStillMatches || (!isModal && !extendsRetainedMoreStack);
+						deferGlobalRouteUntilMoreTabIsSelected = !stackStillMatches || !isModal;
 					}
 				}
 			}

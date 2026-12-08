@@ -124,6 +124,8 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 		UIViewController[] _pendingMoreViewControllers;
 		[UnconditionalSuppressMessage("Memory", "MEM0002", Justification = "The More navigation controller reference is transient and cleared after navigation operations and in Dispose.")]
 		UINavigationController _pendingMoreNavigationController;
+		[UnconditionalSuppressMessage("Memory", "MEM0002", Justification = "The More navigation root is transient and cleared after navigation operations and in Dispose.")]
+		UIViewController _pendingMoreNavigationRootViewController;
 
 		public ShellSectionRenderer(IShellContext context) : base(typeof(MauiNavigationBar), null)
 		{
@@ -455,7 +457,9 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 
 				var pages = _trackers.Keys.OfType<Page>();
 				if (_shellSection is not null)
+				{
 					pages = _shellSection.Stack.OfType<Page>().Concat(pages);
+				}
 
 				foreach (var page in pages.Distinct<Page>(ReferenceEqualityComparer.Instance).ToArray())
 				{
@@ -470,6 +474,7 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 			_pendingViewControllers = null;
 			_pendingMoreViewControllers = null;
 			_pendingMoreNavigationController = null;
+			_pendingMoreNavigationRootViewController = null;
 			_context = null;
 
 			base.Dispose(disposing);
@@ -566,7 +571,9 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 		{
 			// An earlier subscriber can dispose the renderer before this captured invocation.
 			if (_disposed)
+			{
 				return;
+			}
 
 			switch (e.RequestType)
 			{
@@ -613,7 +620,9 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 			}
 
 			if (isInactiveMorePop)
+			{
 				completion.TrySetResult(true);
+			}
 
 			await completion.Task;
 
@@ -880,6 +889,7 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 			_pendingViewControllers = null;
 			_pendingMoreViewControllers = null;
 			_pendingMoreNavigationController = null;
+			_pendingMoreNavigationRootViewController = null;
 		}
 
 		[UnconditionalSuppressMessage("Memory", "MEM0003", Justification = "The Shell.Navigated subscription is removed in Disconnect before the shell context is released.")]
@@ -888,6 +898,7 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 			_pendingViewControllers = null;
 			_pendingMoreViewControllers = null;
 			_pendingMoreNavigationController = null;
+			_pendingMoreNavigationRootViewController = null;
 		}
 
 		// These are all just safety nets to ensure that _pendingViewControllers doesn't for some reason get out of sync
@@ -931,7 +942,9 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 			{
 				base.PushViewController(viewController, animated);
 				if (moreNavigationController != null)
+				{
 					SetMoreNavigationBackAction(viewController, moreNavigationController);
+				}
 			}
 		}
 
@@ -942,9 +955,14 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 				// The shared More controller can be showing another section.
 				var viewController = (page.Handler as IPlatformViewHandler)?.ViewController;
 				if (viewController == null && _trackers.TryGetValue(page, out var tracker))
+				{
 					viewController = tracker.ViewController;
+				}
+
 				if (viewController != null)
+				{
 					return RemoveViewController(viewController) ? viewController : null;
+				}
 
 				return null;
 			}
@@ -1011,21 +1029,43 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 
 		UIViewController[] PendingMoreViewControllers(UINavigationController navigationController)
 		{
+			var nativeViewControllers = navigationController.ViewControllers ?? Array.Empty<UIViewController>();
+			var rootViewController = _renderer?.ViewController;
+			if (rootViewController == null || !nativeViewControllers.Contains(rootViewController))
+			{
+				if (ReferenceEquals(_pendingMoreNavigationController, navigationController))
+				{
+					_pendingMoreViewControllers = null;
+					_pendingMoreNavigationController = null;
+					_pendingMoreNavigationRootViewController = null;
+				}
+
+				return nativeViewControllers;
+			}
+
 			if (ReferenceEquals(_pendingMoreNavigationController, navigationController) &&
-				_pendingMoreViewControllers != null)
+				ReferenceEquals(_pendingMoreNavigationRootViewController, rootViewController) &&
+				_pendingMoreViewControllers != null &&
+				_pendingMoreViewControllers.Contains(rootViewController))
 			{
 				return _pendingMoreViewControllers;
 			}
 
 			_pendingMoreNavigationController = navigationController;
-			_pendingMoreViewControllers = navigationController.ViewControllers;
+			_pendingMoreViewControllers = nativeViewControllers;
+			_pendingMoreNavigationRootViewController = rootViewController;
 			return _pendingMoreViewControllers;
 		}
 
 		void SetPendingMoreViewControllers(UINavigationController navigationController, UIViewController[] viewControllers)
 		{
+			var rootViewController = _renderer?.ViewController;
+			if (rootViewController == null || !viewControllers.Contains(rootViewController))
+				return;
+
 			_pendingMoreNavigationController = navigationController;
 			_pendingMoreViewControllers = viewControllers;
+			_pendingMoreNavigationRootViewController = rootViewController;
 		}
 
 		bool RemoveViewController(UIViewController viewController)
@@ -1034,7 +1074,7 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 			if (!ReferenceEquals(navigationController, this))
 			{
 				var viewControllers = PendingMoreViewControllers(navigationController);
-				if (viewControllers.Contains(viewController))
+				if (viewControllers.Contains(_renderer.ViewController) && viewControllers.Contains(viewController))
 				{
 					var updatedViewControllers = viewControllers.Remove(viewController);
 					SetPendingMoreViewControllers(navigationController, updatedViewControllers);
@@ -1064,7 +1104,9 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 				{
 					var index = Array.IndexOf(viewControllers, beforeViewController);
 					if (index < 0)
+					{
 						throw new InvalidOperationException("The view controller to insert before is not in the More navigation stack.");
+					}
 
 					var updatedViewControllers = viewControllers.Insert(index, viewController);
 					SetPendingMoreViewControllers(navigationController, updatedViewControllers);
@@ -1084,7 +1126,9 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 			_pendingViewControllers = activeViewControllers.Insert(activeIndex, viewController);
 			ViewControllers = _pendingViewControllers;
 			if (!ReferenceEquals(navigationController, this))
+			{
 				SetMoreNavigationBackAction(viewController, navigationController);
+			}
 		}
 
 		void SetMoreNavigationBackAction(UIViewController viewController, UINavigationController moreNavigationController)
@@ -1092,7 +1136,18 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 			// UINavigationItem.BackAction requires iOS 16.0+; UIAction.Create requires iOS 14.0+.
 			if (OperatingSystem.IsIOSVersionAtLeast(16) || OperatingSystem.IsMacCatalystVersionAtLeast(16))
 			{
-				viewController.NavigationItem.BackAction = UIAction.Create((e) => SendPop(moreNavigationController.TopViewController));
+				var weakRenderer = new WeakReference<ShellSectionRenderer>(this);
+				var weakNavigationController = new WeakReference<UINavigationController>(moreNavigationController);
+				viewController.NavigationItem.BackAction = UIAction.Create((e) =>
+				{
+					if (weakRenderer.TryGetTarget(out var renderer) &&
+						!renderer._disposed &&
+						renderer._shellSection is not null &&
+						weakNavigationController.TryGetTarget(out var navigationController))
+					{
+						renderer.SendPop(navigationController.TopViewController);
+					}
+				});
 			}
 		}
 

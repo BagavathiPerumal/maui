@@ -33,6 +33,7 @@ namespace Microsoft.Maui.Controls.Handlers
         NavigationControllerManager? _navManager;
         UINavigationController? _pendingMoreNavigationController;
         UIViewController[]? _pendingMoreNavigationViewControllers;
+        UIViewController? _pendingMoreNavigationRootViewController;
         internal UINavigationController _navigationController = null!;
         internal IShellNavBarAppearanceTracker? _appearanceTracker;
 
@@ -619,7 +620,16 @@ namespace Microsoft.Maui.Controls.Handlers
         {
             if (OperatingSystem.IsIOSVersionAtLeast(16) || OperatingSystem.IsMacCatalystVersionAtLeast(16))
             {
-                viewController.NavigationItem.BackAction = UIAction.Create((e) => SendPop(moreNavigationController.TopViewController));
+                var weakHandler = new WeakReference<ShellSectionHandler>(this);
+                var weakNavigationController = new WeakReference<UINavigationController>(moreNavigationController);
+                viewController.NavigationItem.BackAction = UIAction.Create((e) =>
+                {
+                    if (weakHandler.TryGetTarget(out var handler) &&
+                        weakNavigationController.TryGetTarget(out var navigationController))
+                    {
+                        handler.SendPop(navigationController.TopViewController);
+                    }
+                });
             }
         }
 
@@ -946,14 +956,18 @@ namespace Microsoft.Maui.Controls.Handlers
             var navigationController = ActiveNavigationController();
             if (_rootViewController is not null && !ReferenceEquals(navigationController, _navigationController))
             {
-                navigationController.PopToViewController(_rootViewController, animated);
                 var viewControllers = MoreNavigationViewControllers(navigationController);
                 var rootIndex = Array.IndexOf(viewControllers, _rootViewController);
                 if (rootIndex >= 0)
                 {
+                    navigationController.PopToViewController(_rootViewController, animated);
                     SetMoreNavigationViewControllers(navigationController, viewControllers.Take(rootIndex + 1).ToArray());
+                    task = Task.FromResult(true);
                 }
-                task = Task.FromResult(true);
+                else
+                {
+                    task = PopToRootViewController(_rootViewController, animated);
+                }
             }
             else if (_rootViewController is not null)
             {
@@ -1831,11 +1845,12 @@ namespace Microsoft.Maui.Controls.Handlers
         void RemoveViewController(UIViewController viewController)
         {
             var navigationController = ActiveNavigationController();
-
             if (!ReferenceEquals(navigationController, _navigationController))
             {
                 var viewControllers = MoreNavigationViewControllers(navigationController);
-                if (viewControllers.Contains(viewController))
+                if (_rootViewController is not null &&
+                    viewControllers.Contains(_rootViewController) &&
+                    viewControllers.Contains(viewController))
                 {
                     var updatedViewControllers = viewControllers.Remove(viewController);
                     SetMoreNavigationViewControllers(navigationController, updatedViewControllers);
@@ -1875,27 +1890,52 @@ namespace Microsoft.Maui.Controls.Handlers
 
         UIViewController[] MoreNavigationViewControllers(UINavigationController navigationController)
         {
+            var nativeViewControllers = navigationController.ViewControllers ?? Array.Empty<UIViewController>();
+            var rootViewController = _rootViewController;
+            if (rootViewController is null || !nativeViewControllers.Contains(rootViewController))
+            {
+                if (ReferenceEquals(_pendingMoreNavigationController, navigationController))
+                {
+                    _pendingMoreNavigationController = null;
+                    _pendingMoreNavigationViewControllers = null;
+                    _pendingMoreNavigationRootViewController = null;
+                }
+
+                return nativeViewControllers;
+            }
+
             if (ReferenceEquals(_pendingMoreNavigationController, navigationController) &&
-                _pendingMoreNavigationViewControllers is not null)
+                ReferenceEquals(_pendingMoreNavigationRootViewController, rootViewController) &&
+                _pendingMoreNavigationViewControllers is not null &&
+                _pendingMoreNavigationViewControllers.Contains(rootViewController))
             {
                 return _pendingMoreNavigationViewControllers;
             }
 
             _pendingMoreNavigationController = navigationController;
-            _pendingMoreNavigationViewControllers = navigationController.ViewControllers ?? Array.Empty<UIViewController>();
+            _pendingMoreNavigationViewControllers = nativeViewControllers;
+            _pendingMoreNavigationRootViewController = rootViewController;
             return _pendingMoreNavigationViewControllers;
         }
 
         void SetMoreNavigationViewControllers(UINavigationController navigationController, UIViewController[] viewControllers)
         {
+            var rootViewController = _rootViewController;
+            if (rootViewController is null || !viewControllers.Contains(rootViewController))
+            {
+                return;
+            }
+
             _pendingMoreNavigationController = navigationController;
             _pendingMoreNavigationViewControllers = viewControllers;
+            _pendingMoreNavigationRootViewController = rootViewController;
         }
 
         void ClearPendingViewControllers()
         {
             _pendingMoreNavigationController = null;
             _pendingMoreNavigationViewControllers = null;
+            _pendingMoreNavigationRootViewController = null;
             _navManager?.ClearPendingViewControllers();
         }
 
