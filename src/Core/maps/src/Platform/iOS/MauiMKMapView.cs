@@ -121,7 +121,9 @@ namespace Microsoft.Maui.Maps.Platform
 			// Find the IMapPin associated with this annotation
 			IMapPin? pin = GetPinForAnnotation(annotation);
 			if (pin is not null)
-				EnsurePinImageSourceVersion(pin);
+			{
+				AdvancePinImageSourceVersion(pin);
+			}
 
 			// Determine if we need a custom image view or the default marker view
 			bool hasCustomImage = pin?.ImageSource != null;
@@ -360,14 +362,7 @@ namespace Microsoft.Maui.Maps.Platform
 			// An incremental mapper and a custom annotation delegate can both skip our registration.
 			if (view is not null || _pinImageSourceVersions.TryGetValue(pin, out _))
 			{
-				if (_pinImageSourceVersions.TryGetValue(pin, out var imageSourceVersion))
-				{
-					imageSourceVersion.Value = ++_nextPinImageSourceVersion;
-				}
-				else
-				{
-					EnsurePinImageSourceVersion(pin);
-				}
+				AdvancePinImageSourceVersion(pin);
 			}
 
 			if (annotation is null || view is null)
@@ -598,6 +593,18 @@ namespace Microsoft.Maui.Maps.Platform
 			if (!_pinImageSourceVersions.TryGetValue(pin, out _))
 			{
 				_pinImageSourceVersions.Add(pin, new PinImageSourceVersion(++_nextPinImageSourceVersion));
+			}
+		}
+
+		void AdvancePinImageSourceVersion(IMapPin pin)
+		{
+			if (_pinImageSourceVersions.TryGetValue(pin, out var imageSourceVersion))
+			{
+				imageSourceVersion.Value = ++_nextPinImageSourceVersion;
+			}
+			else
+			{
+				EnsurePinImageSourceVersion(pin);
 			}
 		}
 
