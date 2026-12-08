@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Microsoft.Maui.Controls.Internals;
 using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Graphics;
@@ -13,8 +14,21 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 {
 	public class MockPlatformView
 	{
+		string _foo;
+
 		public IList<MockPlatformView> SubViews { get; set; }
-		public string Foo { get; set; }
+		public string Foo
+		{
+			get => _foo;
+			set
+			{
+				_foo = value;
+				FooSet?.Invoke(value);
+			}
+		}
+
+		internal event Action<string> FooSet;
+
 		public int Bar { get; set; }
 		public string Baz { get; set; }
 
@@ -151,6 +165,20 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 		public event PropertyChangedEventHandler PropertyChanged;
 	}
 
+	class MockPlatformBindingListener : IPlatformBindingListener
+	{
+		public bool IsDetached { get; private set; }
+
+		public void FireINPC(object sender, string propertyName)
+		{
+			PropertyChanged?.Invoke(sender, new PropertyChangedEventArgs(propertyName));
+		}
+
+		public void Detach() => IsDetached = true;
+
+		public event PropertyChangedEventHandler PropertyChanged;
+	}
+
 	class MockVMForPlatformBinding : INotifyPropertyChanged
 	{
 		string fFoo;
@@ -191,6 +219,12 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 		public event PropertyChangedEventHandler PropertyChanged;
 	}
 
+	class MockVMForNativeBindingReplacement
+	{
+		public string First { get; set; }
+		public string Second { get; set; }
+	}
+
 
 	public class PlatformBindingTests : IDisposable
 	{
@@ -221,6 +255,121 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			platformView.SetBindingContext(new { FFoo = "Foo", BBar = 42 });
 			Assert.Equal("Foo", platformView.Foo);
 			Assert.Equal(42, platformView.Bar);
+		}
+
+		[Fact]
+		public void TwoWayBindingsKeepListenersAliveBeforeFirstNotification()
+		{
+			var platformView = new MockPlatformView();
+			var vm = new MockVMForPlatformBinding();
+			platformView.SetBindingContext(vm);
+
+			var fooListener = SetTwoWayBindingAndReturnListener(platformView, "Foo", "FFoo");
+			var barListener = SetTwoWayBindingAndReturnListener(platformView, "Bar", "BBar");
+
+			GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+			GC.WaitForPendingFinalizers();
+			GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+
+			Assert.True(fooListener.IsAlive);
+			Assert.True(barListener.IsAlive);
+
+			platformView.Foo = "foo";
+			((MockINPC)fooListener.Target).FireINPC(platformView, "Foo");
+			platformView.Bar = 42;
+			((MockINPC)barListener.Target).FireINPC(platformView, "Bar");
+
+			Assert.Equal("foo", vm.FFoo);
+			Assert.Equal(42, vm.BBar);
+		}
+
+		[Fact]
+		public void RebindingTwoWayBindingReleasesPreviousSourceAndListener()
+		{
+			var platformView = new MockPlatformView();
+			var vm = new MockVMForNativeBindingReplacement();
+			platformView.SetBindingContext(vm);
+
+			var firstListener = new MockPlatformBindingListener();
+			platformView.SetBinding("Foo", new Binding(nameof(vm.First), BindingMode.TwoWay), firstListener);
+			var secondListener = new MockPlatformBindingListener();
+			platformView.SetBinding("Foo", new Binding(nameof(vm.Second), BindingMode.TwoWay), secondListener);
+
+			Assert.True(firstListener.IsDetached);
+
+			platformView.Foo = "updated";
+			firstListener.FireINPC(platformView, "Foo");
+			secondListener.FireINPC(platformView, "Foo");
+
+			Assert.Null(vm.First);
+			Assert.Equal("updated", vm.Second);
+		}
+
+		[Theory]
+		[InlineData("A", 0)]
+		[InlineData("B", 1)]
+		public void RebindingOneWayBindingOnlyWritesTheReplacementValue(string nativeValue, int expectedWrites)
+		{
+			var platformView = new MockPlatformView { Foo = "initial" };
+			var vm = new MockVMForNativeBindingReplacement { First = "A", Second = "A" };
+			platformView.SetBindingContext(vm);
+			platformView.SetBinding("Foo", new Binding(nameof(vm.First), BindingMode.OneWay));
+			Assert.Equal("A", platformView.Foo);
+
+			platformView.Foo = nativeValue;
+			var writes = new List<string>();
+			platformView.FooSet += writes.Add;
+			platformView.SetBinding("Foo", new Binding(nameof(vm.Second), BindingMode.OneWay));
+
+			Assert.Equal("A", platformView.Foo);
+			Assert.Equal(expectedWrites, writes.Count);
+			Assert.All(writes, value => Assert.Equal("A", value));
+		}
+
+		[Fact]
+		public void RebindingFromTwoWayToOneWayAllowsNewSourceToUpdateNativeValue()
+		{
+			var platformView = new MockPlatformView();
+			var vm = new MockVMForNativeBindingReplacement { First = "A", Second = "A" };
+			platformView.SetBindingContext(vm);
+			var listener = new MockINPC();
+			platformView.SetBinding("Foo", new Binding(nameof(vm.First), BindingMode.TwoWay), listener);
+
+			platformView.Foo = "B";
+			listener.FireINPC(platformView, "Foo");
+			platformView.SetBinding("Foo", new Binding(nameof(vm.Second), BindingMode.OneWay));
+
+			Assert.Equal("A", platformView.Foo);
+		}
+
+		[Fact]
+		public void TwoWayBindingListenersAreCollectedWithPlatformView()
+		{
+			var references = CreatePlatformViewAndListenerReferences();
+
+			GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+			GC.WaitForPendingFinalizers();
+			GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+
+			Assert.False(references[0].IsAlive);
+			Assert.False(references[1].IsAlive);
+		}
+
+		[MethodImpl(MethodImplOptions.NoInlining)]
+		static WeakReference SetTwoWayBindingAndReturnListener(MockPlatformView platformView, string targetProperty, string sourceProperty)
+		{
+			var listener = new MockINPC();
+			platformView.SetBinding(targetProperty, new Binding(sourceProperty, BindingMode.TwoWay), listener);
+			return new WeakReference(listener);
+		}
+
+		[MethodImpl(MethodImplOptions.NoInlining)]
+		static WeakReference[] CreatePlatformViewAndListenerReferences()
+		{
+			var platformView = new MockPlatformView();
+			var listener = new MockINPC();
+			platformView.SetBinding("Foo", new Binding("FFoo", BindingMode.TwoWay), listener);
+			return new[] { new WeakReference(platformView), new WeakReference(listener) };
 		}
 
 		[Fact]
