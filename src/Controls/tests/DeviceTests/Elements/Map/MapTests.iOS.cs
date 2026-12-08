@@ -278,7 +278,7 @@ namespace Microsoft.Maui.DeviceTests
 					map.Pins.Remove(pin);
 					Assert.Null(pin.Parent);
 					await AssertEventually(
-						() => platformView.Annotations?.Any(item => item.Handle == annotationHandle) != true,
+						() => !Array.Exists(platformView.Annotations ?? Array.Empty<IMKAnnotation>(), item => item.Handle == annotationHandle),
 						timeout: 5000,
 						message: "Timed out waiting for the incrementally removed pin's annotation to be removed.");
 				}
