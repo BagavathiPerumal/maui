@@ -579,6 +579,11 @@ namespace Microsoft.Maui.Maps.Platform
 				_pinImageSourceVersions.Add(pin, ++_nextPinImageSourceVersion);
 		}
 
+		internal void InvalidatePinImageSourceVersion(IMapPin pin)
+		{
+			_pinImageSourceVersions.Remove(pin);
+		}
+
 		internal void ClearMapElements()
 		{
 			// Clear MapElementId from tracked elements (not Handler.VirtualView.Elements,

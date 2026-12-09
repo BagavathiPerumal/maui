@@ -476,6 +476,7 @@ namespace Microsoft.Maui.Controls.Maps
 							_trackedPins.Remove(pin);
 							if (ReferenceEquals(pin.Parent, this))
 							{
+								pin.Handler?.UpdateValue(nameof(IMapPin.Parent));
 								pin.Parent = null;
 							}
 						}
@@ -496,6 +497,7 @@ namespace Microsoft.Maui.Controls.Maps
 				{
 					if (!_trackedPins.ContainsKey(pin) && ReferenceEquals(pin.Parent, this))
 					{
+						pin.Handler?.UpdateValue(nameof(IMapPin.Parent));
 						pin.Parent = null;
 					}
 				}

@@ -1,6 +1,7 @@
 ﻿using System;
 using CoreLocation;
 using MapKit;
+using Microsoft.Maui;
 using Microsoft.Maui.Handlers;
 using Microsoft.Maui.Maps.Platform;
 
@@ -8,7 +9,20 @@ namespace Microsoft.Maui.Maps.Handlers
 {
 	public partial class MapPinHandler : ElementHandler<IMapPin, IMKAnnotation>
 	{
+		static MapPinHandler()
+		{
+			Mapper.AppendToMapping(nameof(IMapPin.Parent), MapParent);
+		}
+
 		protected override IMKAnnotation CreatePlatformElement() => new MKPointAnnotation();
+
+		static void MapParent(IMapPinHandler handler, IMapPin mapPin)
+		{
+			if (mapPin.Parent?.Handler?.PlatformView is MauiMKMapView mapView)
+			{
+				mapView.InvalidatePinImageSourceVersion(mapPin);
+			}
+		}
 
 		public static void MapLocation(IMapPinHandler handler, IMapPin mapPin)
 		{

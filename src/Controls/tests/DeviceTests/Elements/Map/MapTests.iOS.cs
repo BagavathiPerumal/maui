@@ -201,12 +201,13 @@ namespace Microsoft.Maui.DeviceTests
 		public async Task IncrementalPinsMapperSupportsCustomPinImages(bool useCustomAnnotationDelegate)
 		{
 			var incrementalMappingCount = 0;
+			var mappedAnnotationHandles = new HashSet<IntPtr>();
 			var mapper = new PropertyMapper<IMap, IMapHandler>(MapHandler.Mapper)
 			{
 				[nameof(IMap.Pins)] = (handler, virtualMap) =>
 				{
 					incrementalMappingCount++;
-					MapPinsIncrementally(handler, virtualMap);
+					MapPinsIncrementally(handler, virtualMap, mappedAnnotationHandles);
 				},
 			};
 
@@ -280,6 +281,104 @@ namespace Microsoft.Maui.DeviceTests
 				}
 			});
 		}
+
+		[Fact]
+		public Task PendingPinImageCannotOverwriteAfterIncrementalRemovalWithCustomDelegate() => InvokeOnMainThreadAsync(async () =>
+		{
+			var service = new ControlledPinImageService();
+			var incrementalMappingCount = 0;
+			var mappedAnnotationHandles = new HashSet<IntPtr>();
+			var mapper = new PropertyMapper<IMap, IMapHandler>(MapHandler.Mapper)
+			{
+				[nameof(IMap.Pins)] = (handler, virtualMap) =>
+				{
+					incrementalMappingCount++;
+					MapPinsIncrementally(handler, virtualMap, mappedAnnotationHandles);
+				},
+			};
+			EnsureHandlerCreated(builder =>
+			{
+				builder.ConfigureImageSources(services => services.AddService<IFontImageSource>(_ => service));
+				builder.ConfigureMauiHandlers(handlers =>
+				{
+					handlers.AddHandler<Map>(_ => new MapHandler(mapper));
+					handlers.AddHandler<Pin, MapPinHandler>();
+				});
+			});
+
+			var location = new Location(47.6062, -122.3321);
+			var pin = new Pin { Label = "Incremental Pin", Location = location };
+			var map = new Map();
+			await AttachAndRun(map, async (IPlatformViewHandler platformHandler) =>
+			{
+				var handler = Assert.IsType<MapHandler>(platformHandler);
+				var platformView = handler.PlatformView;
+				platformView.Frame = new CoreGraphics.CGRect(0, 0, 320, 480);
+				map.MoveToRegion(new MapSpan(location, 0.01, 0.01));
+
+				var nativeMap = (MKMapView)platformView;
+				var originalDelegate = nativeMap.GetViewForAnnotation;
+				MKAnnotationView fixedView = null!;
+				using var initialImage = UIImage.FromBundle("red.png");
+				Assert.NotNull(initialImage);
+				nativeMap.GetViewForAnnotation = (_, candidate) =>
+				{
+					if (pin.MarkerId is IMKAnnotation pinAnnotation && candidate.Handle == pinAnnotation.Handle)
+					{
+						fixedView ??= new MKAnnotationView(candidate, "app-pin") { Image = initialImage };
+						fixedView.Annotation = candidate;
+						return fixedView;
+					}
+
+					return null;
+				};
+
+				try
+				{
+					var previousMappingCount = incrementalMappingCount;
+					map.Pins.Add(pin);
+					Assert.Equal(previousMappingCount + 1, incrementalMappingCount);
+
+					var annotation = Assert.IsAssignableFrom<IMKAnnotation>(pin.MarkerId);
+					await AssertEventually(() => platformView.ViewForAnnotation(annotation) is not null, timeout: 5000);
+					Assert.NotNull(fixedView);
+
+					var source = new FontImageSource { Glyph = "X", Color = Colors.Blue };
+					var oldLoadIndex = service.Loads.Count;
+					pin.ImageSource = source;
+					Assert.Equal(oldLoadIndex + 1, service.Loads.Count);
+
+					previousMappingCount = incrementalMappingCount;
+					map.Pins.Remove(pin);
+					Assert.Equal(previousMappingCount + 1, incrementalMappingCount);
+					Assert.Null(pin.Parent);
+
+					previousMappingCount = incrementalMappingCount;
+					map.Pins.Add(pin);
+					Assert.Equal(previousMappingCount + 1, incrementalMappingCount);
+					Assert.Same(map, pin.Parent);
+					Assert.Equal(annotation.Handle, Assert.IsAssignableFrom<IMKAnnotation>(pin.MarkerId).Handle);
+					await AssertEventually(
+						() => ReferenceEquals(fixedView, platformView.ViewForAnnotation(annotation)),
+						timeout: 5000,
+						message: "Timed out waiting for the fixed annotation view to be reused after re-adding the pin.");
+
+					using var latestImage = UIImage.FromBundle("black.png");
+					Assert.NotNull(latestImage);
+					fixedView.Image = latestImage;
+					var latestImageHandle = latestImage.Handle;
+					Assert.NotEqual(initialImage.Handle, latestImageHandle);
+					service.Complete(oldLoadIndex, UIImage.FromBundle("red.png"));
+					await service.WaitForCompletion(oldLoadIndex).WaitAsync(TimeSpan.FromSeconds(5));
+					Assert.Equal(latestImageHandle, fixedView.Image?.Handle);
+				}
+				finally
+				{
+					nativeMap.GetViewForAnnotation = originalDelegate;
+					service.ReleasePendingLoads();
+				}
+			});
+		});
 
 		[Theory]
 		[InlineData(false)]
@@ -368,14 +467,35 @@ namespace Microsoft.Maui.DeviceTests
 			return (Task)method.Invoke(mapView, new object[] { view, pin });
 		}
 
-		static void MapPinsIncrementally(IMapHandler handler, IMap map)
+		static void MapPinsIncrementally(IMapHandler handler, IMap map, HashSet<IntPtr> mappedAnnotationHandles)
 		{
+			var currentAnnotationHandles = new HashSet<IntPtr>();
+			foreach (IMapPin pin in map.Pins)
+			{
+				if (pin.MarkerId is IMKAnnotation annotation)
+				{
+					currentAnnotationHandles.Add(annotation.Handle);
+				}
+			}
+
+			foreach (var annotation in handler.PlatformView.Annotations ?? Array.Empty<IMKAnnotation>())
+			{
+				if (mappedAnnotationHandles.Contains(annotation.Handle) && !currentAnnotationHandles.Contains(annotation.Handle))
+				{
+					handler.PlatformView.RemoveAnnotation(annotation);
+					mappedAnnotationHandles.Remove(annotation.Handle);
+				}
+			}
+
 			foreach (IMapPin pin in map.Pins)
 			{
 				if (pin.ToHandler(handler.MauiContext!).PlatformView is IMKAnnotation annotation)
 				{
 					pin.MarkerId = annotation;
-					handler.PlatformView.AddAnnotation(annotation);
+					if (mappedAnnotationHandles.Add(annotation.Handle))
+					{
+						handler.PlatformView.AddAnnotation(annotation);
+					}
 				}
 			}
 		}
@@ -383,18 +503,26 @@ namespace Microsoft.Maui.DeviceTests
 		sealed class ControlledPinImageService : ImageSourceService, IImageSourceService<IFontImageSource>
 		{
 			public List<TaskCompletionSource<IImageSourceServiceResult<UIImage>>> Loads { get; } = new();
+			readonly List<TaskCompletionSource<bool>> _completedLoads = new();
 
 			public override Task<IImageSourceServiceResult<UIImage>> GetImageAsync(IImageSource imageSource, float scale = 1, CancellationToken cancellationToken = default)
 			{
 				var load = new TaskCompletionSource<IImageSourceServiceResult<UIImage>>(TaskCreationOptions.RunContinuationsAsynchronously);
 				Loads.Add(load);
+				_completedLoads.Add(new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
 				return load.Task;
 			}
+
+			public Task WaitForCompletion(int index) => _completedLoads[index].Task;
 
 			public void Complete(int index, UIImage image)
 			{
 				Assert.NotNull(image);
-				Loads[index].SetResult(new ImageSourceServiceResult(image, image.Dispose));
+				Loads[index].SetResult(new ImageSourceServiceResult(image, () =>
+				{
+					image.Dispose();
+					_completedLoads[index].TrySetResult(true);
+				}));
 			}
 
 			public void ReleasePendingLoads()
