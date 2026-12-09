@@ -282,7 +282,15 @@ namespace Microsoft.Maui.Handlers
 			void OnStarted(object? sender, EventArgs eventArgs)
 			{
 				if (VirtualView is IEditor virtualView)
+				{
+#if IOS
+					if (sender is MauiTextView platformView)
+					{
+						platformView.UpdateAutocapitalization(virtualView);
+					}
+#endif
 					virtualView.IsFocused = true;
+				}
 			}
 
 			void OnEnded(object? sender, EventArgs eventArgs)

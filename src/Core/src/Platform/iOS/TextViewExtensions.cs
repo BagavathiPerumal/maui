@@ -96,6 +96,10 @@ namespace Microsoft.Maui.Platform
 
 			textView.ApplyKeyboard(keyboard);
 
+#if IOS
+			textView.UpdateAutocapitalization(editor);
+#endif
+
 			if (keyboard is not CustomKeyboard)
 			{
 				textView.UpdateIsTextPredictionEnabled(editor);
@@ -104,6 +108,19 @@ namespace Microsoft.Maui.Platform
 
 			textView.ReloadInputViews();
 		}
+
+#if IOS
+		internal static void UpdateAutocapitalization(this UITextView textView, IEditor editor)
+		{
+			var keyboard = editor.Keyboard;
+			if (keyboard != Keyboard.Chat && keyboard != Keyboard.Default && keyboard != Keyboard.Text)
+			{
+				return;
+			}
+
+			textView.SetAutocapitalizationType(UITextAutocapitalizationType.None);
+		}
+#endif
 
 		public static void UpdateCursorPosition(this UITextView textView, IEditor editor)
 		{

@@ -308,8 +308,13 @@ namespace Microsoft.Maui.DeviceTests
 		bool GetNativeIsTextKeyboard(EditorHandler editorHandler)
 		{
 			var nativeEditor = GetNativeEditor(editorHandler);
+#if IOS
+			var expectedAutocapitalization = UITextAutocapitalizationType.None;
+#else
+			var expectedAutocapitalization = UITextAutocapitalizationType.Sentences;
+#endif
 
-			return nativeEditor.AutocapitalizationType == UITextAutocapitalizationType.Sentences &&
+			return nativeEditor.AutocapitalizationType == expectedAutocapitalization &&
 				nativeEditor.AutocorrectionType == UITextAutocorrectionType.Yes &&
 				nativeEditor.SpellCheckingType == UITextSpellCheckingType.Yes;
 		}
@@ -317,8 +322,13 @@ namespace Microsoft.Maui.DeviceTests
 		bool GetNativeIsChatKeyboard(EditorHandler editorHandler)
 		{
 			var nativeEditor = GetNativeEditor(editorHandler);
+#if IOS
+			var expectedAutocapitalization = UITextAutocapitalizationType.None;
+#else
+			var expectedAutocapitalization = UITextAutocapitalizationType.Sentences;
+#endif
 
-			return nativeEditor.AutocapitalizationType == UITextAutocapitalizationType.Sentences &&
+			return nativeEditor.AutocapitalizationType == expectedAutocapitalization &&
 				nativeEditor.AutocorrectionType == UITextAutocorrectionType.Yes &&
 				nativeEditor.SpellCheckingType == UITextSpellCheckingType.Yes;
 		}
