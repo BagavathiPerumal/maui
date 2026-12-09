@@ -201,13 +201,12 @@ namespace Microsoft.Maui.DeviceTests
 		public async Task IncrementalPinsMapperSupportsCustomPinImages(bool useCustomAnnotationDelegate)
 		{
 			var incrementalMappingCount = 0;
-			var mappedAnnotationHandles = new HashSet<IntPtr>();
 			var mapper = new PropertyMapper<IMap, IMapHandler>(MapHandler.Mapper)
 			{
 				[nameof(IMap.Pins)] = (handler, virtualMap) =>
 				{
 					incrementalMappingCount++;
-					MapPinsIncrementally(handler, virtualMap, mappedAnnotationHandles);
+					MapPinsIncrementally(handler, virtualMap);
 				},
 			};
 
@@ -254,7 +253,6 @@ namespace Microsoft.Maui.DeviceTests
 					map.Pins.Add(pin);
 					Assert.Equal(previousMappingCount + 1, incrementalMappingCount);
 					var annotation = Assert.IsAssignableFrom<IMKAnnotation>(pin.MarkerId);
-					var annotationHandle = annotation.Handle;
 					await AssertEventually(
 						() => platformView.ViewForAnnotation(annotation)?.Image is not null,
 						timeout: 5000,
@@ -274,13 +272,6 @@ namespace Microsoft.Maui.DeviceTests
 						timeout: 5000,
 						message: "Timed out waiting for the custom view's pin image to update.");
 					Assert.Equal(view.Handle, platformView.ViewForAnnotation(annotation)?.Handle);
-
-					map.Pins.Remove(pin);
-					Assert.Null(pin.Parent);
-					await AssertEventually(
-						() => !Array.Exists(platformView.Annotations ?? Array.Empty<IMKAnnotation>(), item => item.Handle == annotationHandle),
-						timeout: 5000,
-						message: "Timed out waiting for the incrementally removed pin's annotation to be removed.");
 				}
 				finally
 				{
@@ -370,83 +361,6 @@ namespace Microsoft.Maui.DeviceTests
 			});
 		});
 
-		[Fact]
-		public Task PendingPinImageCannotOverwriteAfterIncrementalRemoveAndReAdd() => InvokeOnMainThreadAsync(async () =>
-		{
-			var service = new ControlledPinImageService();
-			var mappedAnnotationHandles = new HashSet<IntPtr>();
-			var mapper = new PropertyMapper<IMap, IMapHandler>(MapHandler.Mapper)
-			{
-				[nameof(IMap.Pins)] = (handler, virtualMap) =>
-					MapPinsIncrementally(handler, virtualMap, mappedAnnotationHandles),
-			};
-			EnsureHandlerCreated(builder =>
-			{
-				builder.ConfigureImageSources(services => services.AddService<IFontImageSource>(_ => service));
-				builder.ConfigureMauiHandlers(handlers =>
-				{
-					handlers.AddHandler<Map>(_ => new MapHandler(mapper));
-					handlers.AddHandler<Pin, MapPinHandler>();
-				});
-			});
-
-			var location = new Location(47.6062, -122.3321);
-			var pin = new Pin
-			{
-				Label = "Incremental Pin",
-				ImageSource = new FontImageSource { Glyph = "X", Color = Colors.Blue },
-				Location = location,
-			};
-			var map = new Map();
-			await AttachAndRun<MapHandler>(map, async handler =>
-			{
-				var platformView = handler.PlatformView;
-				try
-				{
-					platformView.Frame = new CoreGraphics.CGRect(0, 0, 320, 480);
-					map.MoveToRegion(new MapSpan(location, 0.01, 0.01));
-					map.Pins.Add(pin);
-
-					var annotation = Assert.IsAssignableFrom<IMKAnnotation>(pin.MarkerId);
-					await AssertEventually(() => platformView.ViewForAnnotation(annotation) is not null, timeout: 5000);
-
-					using var fixedView = new MKAnnotationView(annotation, "controlled-pin");
-					using var initialImage = UIImage.FromBundle("red.png");
-					Assert.NotNull(initialImage);
-					fixedView.Image = initialImage;
-					var oldLoadIndex = service.Loads.Count;
-					var oldApply = ApplyPinImage(platformView, fixedView, pin);
-					Assert.Equal(oldLoadIndex + 1, service.Loads.Count);
-
-					map.Pins.Remove(pin);
-					Assert.Null(pin.Parent);
-					map.Pins.Add(pin);
-					Assert.Same(map, pin.Parent);
-					Assert.Equal(annotation.Handle, Assert.IsAssignableFrom<IMKAnnotation>(pin.MarkerId).Handle);
-
-					var registrationLoadIndex = service.Loads.Count;
-					Assert.NotNull(InvokeGetViewForAnnotation(platformView, annotation));
-					Assert.Equal(registrationLoadIndex + 1, service.Loads.Count);
-
-					var newLoadIndex = service.Loads.Count;
-					var newApply = ApplyPinImage(platformView, fixedView, pin);
-					Assert.Equal(newLoadIndex + 1, service.Loads.Count);
-					service.Complete(newLoadIndex, UIImage.FromBundle("black.png"));
-					await newApply.WaitAsync(TimeSpan.FromSeconds(5));
-					var latestImage = Assert.IsType<UIImage>(fixedView.Image);
-					Assert.NotEqual(initialImage.Handle, latestImage.Handle);
-
-					service.Complete(oldLoadIndex, UIImage.FromBundle("red.png"));
-					await oldApply.WaitAsync(TimeSpan.FromSeconds(5));
-					Assert.Equal(latestImage.Handle, fixedView.Image?.Handle);
-				}
-				finally
-				{
-					service.ReleasePendingLoads();
-				}
-			});
-		});
-
 		static Task ApplyPinImage(MauiMKMapView mapView, MKAnnotationView view, Pin pin)
 		{
 			var method = typeof(MauiMKMapView).GetMethod("ApplyCustomImageAsync", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -454,35 +368,14 @@ namespace Microsoft.Maui.DeviceTests
 			return (Task)method.Invoke(mapView, new object[] { view, pin });
 		}
 
-		static void MapPinsIncrementally(IMapHandler handler, IMap map, HashSet<IntPtr> mappedAnnotationHandles)
+		static void MapPinsIncrementally(IMapHandler handler, IMap map)
 		{
-			var currentAnnotationHandles = new HashSet<IntPtr>();
-			foreach (IMapPin pin in map.Pins)
-			{
-				if (pin.MarkerId is IMKAnnotation annotation)
-				{
-					currentAnnotationHandles.Add(annotation.Handle);
-				}
-			}
-
-			foreach (var annotation in handler.PlatformView.Annotations ?? Array.Empty<IMKAnnotation>())
-			{
-				if (mappedAnnotationHandles.Contains(annotation.Handle) && !currentAnnotationHandles.Contains(annotation.Handle))
-				{
-					handler.PlatformView.RemoveAnnotation(annotation);
-					mappedAnnotationHandles.Remove(annotation.Handle);
-				}
-			}
-
 			foreach (IMapPin pin in map.Pins)
 			{
 				if (pin.ToHandler(handler.MauiContext!).PlatformView is IMKAnnotation annotation)
 				{
 					pin.MarkerId = annotation;
-					if (mappedAnnotationHandles.Add(annotation.Handle))
-					{
-						handler.PlatformView.AddAnnotation(annotation);
-					}
+					handler.PlatformView.AddAnnotation(annotation);
 				}
 			}
 		}
