@@ -681,14 +681,15 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 		{
 			var animated = e.Animated;
 			var task = new TaskCompletionSource<bool>();
-			var pages = _shellSection.Stack.ToList();
+			var pages = e.PagesToDispose;
 			var rootViewController = _renderer.ViewController;
+
+			e.Task = DisposePoppedPagesAsync(task.Task, pages);
 
 			try
 			{
 				_ignorePopCall = true;
 				_completionTasks[rootViewController] = task;
-				e.Task = task.Task;
 				if (IsInMoreTab)
 				{
 					var navigationController = MoreNavigationControllerForPopToRoot() ?? this;
@@ -715,19 +716,22 @@ namespace Microsoft.Maui.Controls.Platform.Compatibility
 			{
 				_ignorePopCall = false;
 			}
+		}
 
-			await e.Task;
-
+		async Task<bool> DisposePoppedPagesAsync(Task<bool> navigationTask, Page[] pages)
+		{
+			var result = await navigationTask;
 			if (_disposed)
 			{
-				return;
+				return result;
 			}
 
-			for (int i = pages.Count - 1; i >= 1; i--)
+			for (int i = pages.Length - 1; i >= 0; i--)
 			{
-				var page = pages[i];
-				DisposePage(page);
+				DisposePage(pages[i]);
 			}
+
+			return result;
 		}
 
 		static Task<bool> WaitForNavigationTransitionAsync(UINavigationController navigationController, bool animated, bool hasPoppedViewControllers)

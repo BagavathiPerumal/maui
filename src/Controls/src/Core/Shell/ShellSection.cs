@@ -1073,13 +1073,14 @@ namespace Microsoft.Maui.Controls
 				return;
 
 			var page = _navStack[_navStack.Count - 1];
+			var oldStack = _navStack;
 			var args = new NavigationRequestedEventArgs(page, animated)
 			{
-				RequestType = NavigationRequestType.PopToRoot
+				RequestType = NavigationRequestType.PopToRoot,
+				PagesToDispose = oldStack.Skip(1).ToArray()
 			};
 
 			PresentedPageDisappearing();
-			var oldStack = _navStack;
 			_navStack = new List<Page> { null };
 
 			// NOTE:

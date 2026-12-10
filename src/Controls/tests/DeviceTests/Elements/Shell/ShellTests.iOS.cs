@@ -1,4 +1,6 @@
-﻿using System;
+﻿#nullable enable annotations
+
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -1454,7 +1456,7 @@ namespace Microsoft.Maui.DeviceTests
 
 		class MoreTabQueryPage : ContentPage, IQueryAttributable
 		{
-			public string Id { get; private set; } = string.Empty;
+			public new string Id { get; private set; } = string.Empty;
 			public int QueryCount { get; private set; }
 			public Action? Queried { get; set; }
 
@@ -1877,7 +1879,7 @@ namespace Microsoft.Maui.DeviceTests
 		public async Task MoreTabPopToRootCompletesAndAllowsSubsequentNavigation(bool useShellHandler, bool animated)
 		{
 			if (useShellHandler)
-				SetupShellHandlerHierarchy();
+				SetupShellHandlerHierarchy(trackPageRendererDisposals: true);
 			else
 				SetupBuilder(builder => builder.ConfigureMauiHandlers(handlers =>
 					handlers.AddHandler(typeof(Shell), typeof(HeldPopShellRenderer))));
@@ -1885,12 +1887,19 @@ namespace Microsoft.Maui.DeviceTests
 			var shell = await CreateShellAsync(AddMoreTabs);
 
 			if (useShellHandler)
-				await CreateHandlerAndAddToWindow<Controls.Handlers.ShellHandler>(shell, handler => VerifyAsync(handler));
+				await CreateHandlerAndAddToWindow<TrackingShellHandler>(shell, handler => VerifyAsync(handler));
 			else
 				await CreateHandlerAndAddToWindow<HeldPopShellRenderer>(shell, handler => VerifyAsync(handler));
 
 			async Task VerifyAsync(IShellContext context)
 			{
+				var trackers = context switch
+				{
+					TrackingShellHandler handler => handler.Trackers,
+					HeldPopShellRenderer renderer => renderer.Trackers,
+					_ => throw new InvalidOperationException($"Unexpected Shell context: {context.GetType().FullName}")
+				};
+
 				await OnLoadedAsync(shell.CurrentPage);
 				await shell.GoToAsync("//MoreTabs/Tab6", false).WaitAsync(TimeSpan.FromSeconds(5));
 				var rootPage = shell.CurrentPage;
@@ -1906,9 +1915,11 @@ namespace Microsoft.Maui.DeviceTests
 				var second = new ContentPage();
 				await shell.Navigation.PushAsync(first, false).WaitAsync(TimeSpan.FromSeconds(5));
 				await AssertEventually(() => more.TopViewController == ((IPlatformViewHandler)first.Handler).ViewController);
+				var firstTracker = Assert.Single(trackers, tracker => ReferenceEquals(tracker.Page, first));
 				await shell.Navigation.PushAsync(second, false).WaitAsync(TimeSpan.FromSeconds(5));
 				var secondController = ((IPlatformViewHandler)second.Handler).ViewController;
 				await AssertEventually(() => more.TopViewController == secondController && secondController.View.Window is not null);
+				var secondTracker = Assert.Single(trackers, tracker => ReferenceEquals(tracker.Page, second));
 
 				Task? requestTask = null;
 				bool requestCompletedSynchronously = false;
@@ -1926,6 +1937,9 @@ namespace Microsoft.Maui.DeviceTests
 				}
 
 				Assert.NotNull(requestTask);
+				Assert.True(firstTracker.IsDisposed);
+				Assert.True(secondTracker.IsDisposed);
+				Assert.NotNull(section.Handler?.PlatformView);
 				if (useShellHandler)
 					Assert.True(requestCompletedSynchronously);
 				else
@@ -2349,10 +2363,12 @@ namespace Microsoft.Maui.DeviceTests
 		}
 #endif
 
-		void SetupShellHandlerHierarchy() =>
+		void SetupShellHandlerHierarchy(bool trackPageRendererDisposals = false) =>
 			SetupBuilder(builder => builder.ConfigureMauiHandlers(handlers =>
 			{
-				handlers.AddHandler(typeof(Shell), typeof(Controls.Handlers.ShellHandler));
+				handlers.AddHandler(
+					typeof(Shell),
+					trackPageRendererDisposals ? typeof(TrackingShellHandler) : typeof(Controls.Handlers.ShellHandler));
 				handlers.AddHandler(typeof(ShellItem), typeof(Controls.Handlers.ShellItemHandler));
 				handlers.AddHandler(typeof(ShellSection), typeof(Controls.Handlers.ShellSectionHandler));
 				handlers.AddHandler(typeof(ShellContent), typeof(Controls.Handlers.ShellContentHandler));
@@ -2503,6 +2519,18 @@ namespace Microsoft.Maui.DeviceTests
 			});
 		}
 
+		class TrackingShellHandler : Controls.Handlers.ShellHandler
+		{
+			public List<DisposalTrackingPageRendererTracker> Trackers { get; } = new();
+
+			protected override IShellPageRendererTracker CreatePageRendererTracker()
+			{
+				var tracker = new DisposalTrackingPageRendererTracker(this);
+				Trackers.Add(tracker);
+				return tracker;
+			}
+		}
+
 		class HeldPopShellRenderer : ShellRenderer
 		{
 			public List<DisposalTrackingPageRendererTracker> Trackers { get; } = new();
@@ -2539,7 +2567,7 @@ namespace Microsoft.Maui.DeviceTests
 
 				var pageHandler = (IPlatformViewHandler)e.Page.ToHandler(ShellSection.FindMauiContext()!);
 				PushViewController(pageHandler.ViewController, e.Animated);
-				e.Task = Task.CompletedTask;
+				e.Task = Task.FromResult(true);
 			}
 
 			public override UIViewController[] PopToRootViewController(bool animated)

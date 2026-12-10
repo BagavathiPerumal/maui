@@ -942,10 +942,10 @@ namespace Microsoft.Maui.Controls.Handlers
             DisposePage(page);
         }
 
-        async void OnPopToRootRequested(NavigationRequestedEventArgs e)
+        void OnPopToRootRequested(NavigationRequestedEventArgs e)
         {
             var animated = e.Animated;
-            var pages = VirtualView.Stack.ToList();
+            var pages = e.PagesToDispose;
 
             Task<bool> task;
             var navigationController = ActiveNavigationController();
@@ -971,15 +971,18 @@ namespace Microsoft.Maui.Controls.Handlers
                 task = Task.FromResult(true);
             }
 
-            e.Task = task;
+            e.Task = DisposePoppedPagesAsync(task, pages);
+        }
 
-            await e.Task;
-
-            for (int i = pages.Count - 1; i >= 1; i--)
+        async Task<bool> DisposePoppedPagesAsync(Task<bool> navigationTask, Page[] pages)
+        {
+            var result = await navigationTask;
+            for (int i = pages.Length - 1; i >= 0; i--)
             {
-                var page = pages[i];
-                DisposePage(page);
+                DisposePage(pages[i]);
             }
+
+            return result;
         }
 
         void OnInsertRequested(NavigationRequestedEventArgs e)
