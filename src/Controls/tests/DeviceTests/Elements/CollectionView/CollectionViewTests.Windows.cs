@@ -350,7 +350,7 @@ namespace Microsoft.Maui.DeviceTests
 			SetupBuilder();
 
 			var items = new[] { "A", "Capuchin Monkey" };
-			var itemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Horizontal);
+			var itemsLayout = new GridItemsLayout(1, ItemsLayoutOrientation.Horizontal);
 			var collectionView = new CollectionView
 			{
 				WidthRequest = 400,
@@ -386,10 +386,57 @@ namespace Microsoft.Maui.DeviceTests
 
 				await AssertEventually(() =>
 				{
-					var minimumItemWidth = Math.Floor(scrollViewer.ViewportWidth / itemsLayout.Span);
-					var expectedWidth = Math.Max(requiredWidth, minimumItemWidth);
-					return minimumItemWidth > 0 && first.ActualWidth >= expectedWidth - 1 && longerItem.ActualWidth >= expectedWidth - 1;
+					return first.ActualWidth >= requiredWidth - 1 &&
+						longerItem.ActualWidth >= requiredWidth - 1 &&
+						first.ActualWidth < scrollViewer.ViewportWidth - 1;
 				});
+			});
+		}
+
+		[Theory]
+		[InlineData(NotifyCollectionChangedAction.Remove)]
+		[InlineData(NotifyCollectionChangedAction.Replace)]
+		[InlineData(NotifyCollectionChangedAction.Reset)]
+		public async Task LegacyHorizontalGridRecalculatesItemWidthAfterCollectionChanges(NotifyCollectionChangedAction change)
+		{
+			SetupBuilder();
+
+			const string shortItem = "A";
+			var items = new ObservableCollection<string> { shortItem, new string('W', 48) };
+			var collectionView = new CollectionView
+			{
+				WidthRequest = 400,
+				HeightRequest = 200,
+				ItemsSource = items,
+				ItemsLayout = new GridItemsLayout(1, ItemsLayoutOrientation.Horizontal),
+				ItemSizingStrategy = ItemSizingStrategy.MeasureAllItems
+			};
+
+			await CreateHandlerAndAddToWindow<CollectionViewHandler>(collectionView, async handler =>
+			{
+				var gridView = Assert.IsType<FormsGridView>(handler.PlatformView);
+				await AssertEventually(() =>
+					gridView.ContainerFromIndex(1) is UI.Xaml.Controls.GridViewItem { ActualWidth: > 100 });
+
+				var wideWidth = Assert.IsType<UI.Xaml.Controls.GridViewItem>(gridView.ContainerFromIndex(1)).ActualWidth;
+
+				switch (change)
+				{
+					case NotifyCollectionChangedAction.Remove:
+						items.RemoveAt(1);
+						break;
+					case NotifyCollectionChangedAction.Replace:
+						items[1] = shortItem;
+						break;
+					case NotifyCollectionChangedAction.Reset:
+						items.Clear();
+						items.Add(shortItem);
+						break;
+				}
+
+				await AssertEventually(() =>
+					gridView.ContainerFromIndex(0) is UI.Xaml.Controls.GridViewItem { ActualWidth: > 0 } item &&
+					item.ActualWidth < wideWidth - 1);
 			});
 		}
 
