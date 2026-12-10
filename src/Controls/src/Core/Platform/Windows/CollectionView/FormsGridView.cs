@@ -3,6 +3,7 @@ using System;
 using Microsoft.Maui.Graphics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using UWPApp = Microsoft.UI.Xaml.Application;
 using UWPControls = Microsoft.UI.Xaml.Controls;
 using WScrollMode = Microsoft.UI.Xaml.Controls.ScrollMode;
@@ -19,6 +20,9 @@ namespace Microsoft.Maui.Controls.Platform
 		FrameworkElement _emptyView;
 		View _formsEmptyView;
 		Orientation _orientation;
+		ItemSizingStrategy _itemSizingStrategy;
+		bool _updatingItemSize;
+		double _measuredItemWidth;
 
 		public FormsGridView()
 		{
@@ -27,8 +31,31 @@ namespace Microsoft.Maui.Controls.Platform
 			DefaultStyleKey = typeof(FormsGridView);
 
 			RegisterPropertyChangedCallback(ItemsPanelProperty, ItemsPanelChanged);
+			RegisterPropertyChangedCallback(ItemsSourceProperty, ResetMeasuredItemWidth);
+			RegisterPropertyChangedCallback(ItemTemplateProperty, ResetMeasuredItemWidth);
+			RegisterPropertyChangedCallback(ItemContainerStyleProperty, ResetMeasuredItemWidth);
 
 			ChoosingItemContainer += OnChoosingItemContainer;
+			ContainerContentChanging += OnContainerContentChanging;
+		}
+
+		public ItemSizingStrategy ItemSizingStrategy
+		{
+			get => _itemSizingStrategy;
+			set
+			{
+				if (_itemSizingStrategy == value)
+				{
+					return;
+				}
+
+				_itemSizingStrategy = value;
+				ResetMeasuredItemWidth();
+				if (_wrapGrid is not null)
+				{
+					UpdateItemSize();
+				}
+			}
 		}
 
 		public int Span
@@ -36,6 +63,10 @@ namespace Microsoft.Maui.Controls.Platform
 			get => _span;
 			set
 			{
+				if (_span != value)
+				{
+					ResetMeasuredItemWidth();
+				}
 				_span = value;
 				if (_wrapGrid != null)
 				{
@@ -69,6 +100,10 @@ namespace Microsoft.Maui.Controls.Platform
 			get => _orientation;
 			set
 			{
+				if (_orientation != value)
+				{
+					ResetMeasuredItemWidth();
+				}
 				_orientation = value;
 				if (_orientation == Orientation.Horizontal)
 				{
@@ -94,6 +129,7 @@ namespace Microsoft.Maui.Controls.Platform
 				}
 
 				_wrapGrid = wrapGrid;
+				_measuredItemWidth = 0;
 			}
 
 			if (_wrapGrid == null)
@@ -112,23 +148,94 @@ namespace Microsoft.Maui.Controls.Platform
 			FindItemsWrapGrid();
 		}
 
+		void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+		{
+			if (args.InRecycleQueue || _orientation != Orientation.Horizontal ||
+				ItemSizingStrategy != ItemSizingStrategy.MeasureAllItems)
+			{
+				return;
+			}
+
+			if (args.Phase == 0)
+			{
+				args.RegisterUpdateCallback(1, OnContainerContentChanging);
+			}
+			else
+			{
+				FindItemsWrapGrid();
+			}
+		}
+
+		void ResetMeasuredItemWidth(DependencyObject sender, DependencyProperty property)
+		{
+			ResetMeasuredItemWidth();
+			if (property == ItemContainerStyleProperty)
+			{
+				UpdateItemSize();
+			}
+		}
+
+		void ResetMeasuredItemWidth()
+		{
+			_measuredItemWidth = 0;
+			_wrapGrid?.ClearValue(ItemsWrapGrid.ItemWidthProperty);
+		}
+
 		void WrapGridSizeChanged(object sender, SizeChangedEventArgs e)
+		{
+			UpdateItemSize();
+		}
+
+		void ScrollViewerSizeChanged(object sender, SizeChangedEventArgs e)
 		{
 			UpdateItemSize();
 		}
 
 		void UpdateItemSize()
 		{
-			// Avoid the ItemWrapGrid grow beyond what this grid view is configured to
-			_wrapGrid.MaximumRowsOrColumns = Span;
-
-			if (_orientation == Orientation.Horizontal)
+			if (_wrapGrid is null || _updatingItemSize)
 			{
-				_wrapGrid.ItemHeight = Math.Floor(_wrapGrid.ActualHeight / Span);
+				return;
 			}
-			else
+
+			_updatingItemSize = true;
+			try
 			{
-				if (Span > 1)
+				// Avoid the ItemWrapGrid grow beyond what this grid view is configured to
+				_wrapGrid.MaximumRowsOrColumns = Span;
+
+				if (_orientation == Orientation.Horizontal)
+				{
+					_wrapGrid.ItemHeight = Math.Floor(_wrapGrid.ActualHeight / Span);
+					if (ItemSizingStrategy == ItemSizingStrategy.MeasureAllItems)
+					{
+						// WinUI otherwise derives the horizontal item width from the first realized item.
+						var measuredWidth = _measuredItemWidth;
+						var constraint = new global::Windows.Foundation.Size(double.PositiveInfinity, _wrapGrid.ItemHeight);
+						var childCount = VisualTreeHelper.GetChildrenCount(_wrapGrid);
+						for (var i = 0; i < childCount; i++)
+						{
+							if (VisualTreeHelper.GetChild(_wrapGrid, i) is GridViewItem container)
+							{
+								container.Measure(constraint);
+								measuredWidth = Math.Max(measuredWidth, container.DesiredSize.Width);
+							}
+						}
+
+						var itemWidth = measuredWidth;
+						if (ItemTemplate is null && _scrollViewer is not null && _scrollViewer.ViewportWidth > 0)
+							itemWidth = Math.Max(itemWidth, Math.Floor(_scrollViewer.ViewportWidth / Span));
+
+						if (itemWidth > 0 && _wrapGrid.ItemWidth != itemWidth)
+							_wrapGrid.ItemWidth = itemWidth;
+						_measuredItemWidth = measuredWidth;
+					}
+					else
+					{
+						_wrapGrid.ClearValue(ItemsWrapGrid.ItemWidthProperty);
+					}
+				}
+				else if (Span > 1)
 				{
 					_wrapGrid.ItemWidth = Math.Floor(_wrapGrid.ActualWidth / Span);
 				}
@@ -136,6 +243,10 @@ namespace Microsoft.Maui.Controls.Platform
 				{
 					_wrapGrid.ClearValue(ItemsWrapGrid.ItemWidthProperty);
 				}
+			}
+			finally
+			{
+				_updatingItemSize = false;
 			}
 		}
 
@@ -162,7 +273,20 @@ namespace Microsoft.Maui.Controls.Platform
 
 			_emptyViewContentControl = GetTemplateChild("EmptyViewContentControl") as ContentControl;
 
-			_scrollViewer = GetTemplateChild("ScrollViewer") as ScrollViewer;
+			var scrollViewer = GetTemplateChild("ScrollViewer") as ScrollViewer;
+			if (_scrollViewer != scrollViewer)
+			{
+				if (_scrollViewer is not null)
+				{
+					_scrollViewer.SizeChanged -= ScrollViewerSizeChanged;
+				}
+
+				_scrollViewer = scrollViewer;
+				if (_scrollViewer is not null)
+				{
+					_scrollViewer.SizeChanged += ScrollViewerSizeChanged;
+				}
+			}
 
 			if (_emptyView != null && _emptyViewContentControl != null)
 			{
