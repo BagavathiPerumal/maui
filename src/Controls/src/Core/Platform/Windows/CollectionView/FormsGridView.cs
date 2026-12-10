@@ -224,10 +224,14 @@ namespace Microsoft.Maui.Controls.Platform
 
 						var itemWidth = measuredWidth;
 						if (ItemTemplate is null && _scrollViewer is not null && _scrollViewer.ViewportWidth > 0)
+						{
 							itemWidth = Math.Max(itemWidth, Math.Floor(_scrollViewer.ViewportWidth / Span));
+						}
 
 						if (itemWidth > 0 && _wrapGrid.ItemWidth != itemWidth)
+						{
 							_wrapGrid.ItemWidth = itemWidth;
+						}
 						_measuredItemWidth = measuredWidth;
 					}
 					else
