@@ -72,6 +72,90 @@ namespace Microsoft.Maui.DeviceTests
 			});
 		}
 
+		[Fact]
+		public async Task LegacyHorizontalGridRemeasuresItemWidthsWhenRowHeightChanges()
+		{
+			SetupBuilder();
+
+			var collectionView = new CollectionView
+			{
+				WidthRequest = 400,
+				HeightRequest = 100,
+				ItemsSource = new[] { "Item" },
+				ItemsLayout = new GridItemsLayout(1, ItemsLayoutOrientation.Horizontal),
+				ItemTemplate = new Controls.DataTemplate(() => new HeightDependentGridItem())
+			};
+
+			await CreateHandlerAndAddToWindow<CollectionViewHandler>(collectionView, async handler =>
+			{
+				var gridView = Assert.IsType<FormsGridView>(handler.PlatformView);
+				await AssertEventually(() =>
+					gridView.ItemsPanelRoot is UI.Xaml.Controls.ItemsWrapGrid { ItemHeight: > 0, ItemWidth: > 0 } &&
+					gridView.ContainerFromIndex(0) is UI.Xaml.Controls.GridViewItem { ActualWidth: > 0 });
+
+				var panel = Assert.IsType<UI.Xaml.Controls.ItemsWrapGrid>(gridView.ItemsPanelRoot);
+				var initialHeight = panel.ItemHeight;
+				var initialWidth = panel.ItemWidth;
+
+				collectionView.HeightRequest = 200;
+				await AssertEventually(() => panel.ItemHeight > initialHeight + 50 && panel.ItemWidth > initialWidth + 50);
+
+				collectionView.HeightRequest = 100;
+				await AssertEventually(() => Math.Abs(panel.ItemHeight - initialHeight) < 1);
+				await AssertEventually(() => Math.Abs(panel.ItemWidth - initialWidth) < 1);
+			});
+		}
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public async Task LegacyVerticalGridPreservesColumnWidthWhenSourceOrTemplateChanges(bool replaceTemplate)
+		{
+			SetupBuilder();
+
+			var collectionView = new CollectionView
+			{
+				WidthRequest = 400,
+				HeightRequest = 200,
+				ItemsSource = new[] { "A", "B" },
+				ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical)
+			};
+
+			await CreateHandlerAndAddToWindow<CollectionViewHandler>(collectionView, async handler =>
+			{
+				var gridView = Assert.IsType<FormsGridView>(handler.PlatformView);
+				await AssertEventually(() =>
+					gridView.ItemsPanelRoot is UI.Xaml.Controls.ItemsWrapGrid { ItemWidth: > 0 });
+
+				var panel = Assert.IsType<UI.Xaml.Controls.ItemsWrapGrid>(gridView.ItemsPanelRoot);
+				var columnWidth = panel.ItemWidth;
+
+				if (replaceTemplate)
+				{
+					collectionView.ItemTemplate = new Controls.DataTemplate(() => new Label { Text = "Updated" });
+				}
+				else
+				{
+					collectionView.ItemsSource = new[] { "C", "D" };
+				}
+
+				await AssertEventually(() =>
+					gridView.ItemsPanelRoot is UI.Xaml.Controls.ItemsWrapGrid currentPanel &&
+					Math.Abs(currentPanel.ItemWidth - columnWidth) < 1);
+			});
+		}
+
+		sealed class HeightDependentGridItem : Grid, ICrossPlatformLayout
+		{
+			public new Size CrossPlatformMeasure(double widthConstraint, double heightConstraint)
+			{
+				var side = double.IsFinite(heightConstraint) ? heightConstraint : 40;
+				return new Size(side, side);
+			}
+
+			public new Size CrossPlatformArrange(Rect bounds) => base.CrossPlatformArrange(bounds);
+		}
+
 		[Theory]
 		[InlineData(false)]
 		[InlineData(true)]

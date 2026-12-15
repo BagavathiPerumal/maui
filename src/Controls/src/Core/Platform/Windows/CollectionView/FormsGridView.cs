@@ -26,6 +26,9 @@ namespace Microsoft.Maui.Controls.Platform
 		bool _itemWidthRecalculationQueued;
 		double _measuredItemWidth;
 
+		bool UsesMeasuredItemWidth =>
+			_orientation == Orientation.Horizontal && ItemSizingStrategy == ItemSizingStrategy.MeasureAllItems;
+
 		public FormsGridView()
 		{
 			// Using the full style for this control, because for some reason on 16299 we can't set the ControlTemplate
@@ -157,8 +160,7 @@ namespace Microsoft.Maui.Controls.Platform
 
 		void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
 		{
-			if (args.InRecycleQueue || _orientation != Orientation.Horizontal ||
-				ItemSizingStrategy != ItemSizingStrategy.MeasureAllItems)
+			if (args.InRecycleQueue || !UsesMeasuredItemWidth)
 			{
 				return;
 			}
@@ -179,7 +181,7 @@ namespace Microsoft.Maui.Controls.Platform
 
 		internal void OnItemsChanged(NotifyCollectionChangedEventArgs e)
 		{
-			if (_orientation != Orientation.Horizontal || ItemSizingStrategy != ItemSizingStrategy.MeasureAllItems ||
+			if (!UsesMeasuredItemWidth ||
 				e.Action is NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Move)
 			{
 				return;
@@ -194,8 +196,11 @@ namespace Microsoft.Maui.Controls.Platform
 			if (!DispatcherQueue.TryEnqueue(() =>
 			{
 				_itemWidthRecalculationQueued = false;
-				ResetMeasuredItemWidth();
-				UpdateItemSize();
+				if (UsesMeasuredItemWidth)
+				{
+					ResetMeasuredItemWidth();
+					UpdateItemSize();
+				}
 			}))
 			{
 				_itemWidthRecalculationQueued = false;
@@ -204,6 +209,11 @@ namespace Microsoft.Maui.Controls.Platform
 
 		void ResetMeasuredItemWidth(DependencyObject sender, DependencyProperty property)
 		{
+			if (!UsesMeasuredItemWidth)
+			{
+				return;
+			}
+
 			ResetMeasuredItemWidth();
 			if (property == ItemContainerStyleProperty)
 			{
@@ -264,14 +274,28 @@ namespace Microsoft.Maui.Controls.Platform
 
 				if (_orientation == Orientation.Horizontal)
 				{
-					_wrapGrid.ItemHeight = Math.Floor(_wrapGrid.ActualHeight / Span);
-					if (ItemSizingStrategy == ItemSizingStrategy.MeasureAllItems)
+					var availableHeight = _scrollViewer is { ViewportHeight: > 0 }
+						? _scrollViewer.ViewportHeight
+						: _wrapGrid.ActualHeight;
+					var itemHeight = Math.Floor(availableHeight / Span);
+					var itemHeightChanged = _wrapGrid.ItemHeight != itemHeight;
+					if (itemHeightChanged)
+					{
+						_wrapGrid.ItemHeight = itemHeight;
+					}
+
+					if (UsesMeasuredItemWidth)
 					{
 						// WinUI otherwise derives the horizontal item width from the first realized item.
-						var measuredWidth = _measuredItemWidth;
-						var constraint = new global::Windows.Foundation.Size(double.PositiveInfinity, _wrapGrid.ItemHeight);
-						if (remeasureItems)
+						if (itemHeightChanged)
 						{
+							_wrapGrid.ClearValue(ItemsWrapGrid.ItemWidthProperty);
+						}
+
+						var measuredWidth = itemHeightChanged ? 0 : _measuredItemWidth;
+						if (remeasureItems || itemHeightChanged)
+						{
+							var constraint = new global::Windows.Foundation.Size(double.PositiveInfinity, itemHeight);
 							var childCount = VisualTreeHelper.GetChildrenCount(_wrapGrid);
 							for (var i = 0; i < childCount; i++)
 							{
