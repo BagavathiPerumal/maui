@@ -106,6 +106,64 @@ namespace Microsoft.Maui.DeviceTests
 			});
 		}
 
+		[Fact]
+		public async Task LegacyHorizontalGridOffscreenWideItemDoesNotMoveVisibleItem()
+		{
+			SetupBuilder();
+
+			const int lastItemIndex = 48;
+			var items = Enumerable.Range(0, 48).Select(index => $"Item {index}")
+				.Append(new string('W', 48)).ToArray();
+			var collectionView = new CollectionView
+			{
+				WidthRequest = 360,
+				HeightRequest = 320,
+				ItemsSource = items,
+				ItemsLayout = new GridItemsLayout(4, ItemsLayoutOrientation.Horizontal),
+				ItemSizingStrategy = ItemSizingStrategy.MeasureAllItems,
+				ItemTemplate = new Controls.DataTemplate(() =>
+				{
+					var label = new Label { LineBreakMode = LineBreakMode.NoWrap };
+					label.SetBinding(Label.TextProperty, ".");
+					return label;
+				})
+			};
+
+			await CreateHandlerAndAddToWindow<CollectionViewHandler>(collectionView, async handler =>
+			{
+				var gridView = Assert.IsType<FormsGridView>(handler.PlatformView);
+				var scrollViewer = gridView.GetFirstDescendant<UI.Xaml.Controls.ScrollViewer>();
+				Assert.NotNull(scrollViewer);
+				var wrapGrid = Assert.IsType<UI.Xaml.Controls.ItemsWrapGrid>(gridView.ItemsPanelRoot);
+				await AssertEventually(() => wrapGrid.ItemWidth > 0 && scrollViewer.ViewportWidth > 0 && scrollViewer.ScrollableWidth > 0);
+				Assert.Null(gridView.ContainerFromIndex(lastItemIndex));
+
+				var initialWidth = wrapGrid.ItemWidth;
+				var offsetBeforeMeasurement = 0d;
+				var measuredWidth = 0d;
+				wrapGrid.RegisterPropertyChangedCallback(UI.Xaml.Controls.ItemsWrapGrid.ItemWidthProperty, (_, _) =>
+				{
+					if (measuredWidth > initialWidth + 1 || wrapGrid.ItemWidth <= initialWidth + 1)
+					{
+						return;
+					}
+
+					offsetBeforeMeasurement = scrollViewer.HorizontalOffset;
+					measuredWidth = wrapGrid.ItemWidth;
+				});
+
+				gridView.ScrollIntoView(items[lastItemIndex]);
+				await AssertEventually(() => measuredWidth > initialWidth + 1, message: "Measuring the off-screen item did not increase the grid item width.");
+				await AssertEventually(() =>
+					gridView.ContainerFromIndex(lastItemIndex) is UI.Xaml.Controls.GridViewItem { ActualWidth: > 0 },
+					message: "The off-screen item container was not realized.");
+
+				var firstVisibleColumn = Math.Floor(offsetBeforeMeasurement / initialWidth);
+				var expectedOffset = offsetBeforeMeasurement + firstVisibleColumn * (measuredWidth - initialWidth);
+				await AssertEventually(() => Math.Abs(scrollViewer.HorizontalOffset - expectedOffset) < 1);
+			});
+		}
+
 		[Theory]
 		[InlineData(false)]
 		[InlineData(true)]

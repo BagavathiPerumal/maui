@@ -252,10 +252,72 @@ namespace Microsoft.Maui.Controls.Platform
 				return;
 			}
 
+			var previousItemWidth = _wrapGrid.ItemWidth;
+			var firstVisibleColumn = GetFirstVisibleColumn();
 			_measuredItemWidth = measuredWidth;
 			if (_wrapGrid.ItemWidth != measuredWidth)
 			{
 				_wrapGrid.ItemWidth = measuredWidth;
+				if (firstVisibleColumn > 0 && double.IsFinite(previousItemWidth) && previousItemWidth > 0)
+				{
+					QueueHorizontalOffsetAdjustment(firstVisibleColumn * (measuredWidth - previousItemWidth));
+				}
+			}
+		}
+
+		int GetFirstVisibleColumn()
+		{
+			if (_scrollViewer is null || _scrollViewer.ViewportWidth <= 0)
+			{
+				return 0;
+			}
+
+			var firstVisibleIndex = -1;
+			var firstVisibleX = double.PositiveInfinity;
+			var childCount = VisualTreeHelper.GetChildrenCount(_wrapGrid);
+			for (var i = 0; i < childCount; i++)
+			{
+				if (VisualTreeHelper.GetChild(_wrapGrid, i) is not GridViewItem container)
+				{
+					continue;
+				}
+
+				var index = IndexFromContainer(container);
+				if (index < 0)
+				{
+					continue;
+				}
+
+				var x = container.TransformToVisual(_scrollViewer).TransformPoint(new global::Windows.Foundation.Point()).X;
+				if (x + container.ActualWidth > 0 && x < _scrollViewer.ViewportWidth && x < firstVisibleX)
+				{
+					firstVisibleX = x;
+					firstVisibleIndex = index;
+				}
+			}
+
+			return firstVisibleIndex < 0 ? 0 : firstVisibleIndex / Math.Max(1, Span);
+		}
+
+		void QueueHorizontalOffsetAdjustment(double adjustment)
+		{
+			if (_scrollViewer is null || adjustment == 0)
+			{
+				return;
+			}
+
+			void ApplyAdjustment()
+			{
+				if (_scrollViewer is not null)
+				{
+					var offset = Math.Clamp(_scrollViewer.HorizontalOffset + adjustment, 0, _scrollViewer.ScrollableWidth);
+					_scrollViewer.ChangeView(offset, null, null, true);
+				}
+			}
+
+			if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ApplyAdjustment))
+			{
+				ApplyAdjustment();
 			}
 		}
 
