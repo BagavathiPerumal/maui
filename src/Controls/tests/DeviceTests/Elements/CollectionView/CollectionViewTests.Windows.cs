@@ -126,7 +126,9 @@ namespace Microsoft.Maui.DeviceTests
 				ItemsLayout = new GridItemsLayout(span, ItemsLayoutOrientation.Horizontal),
 				ItemSizingStrategy = ItemSizingStrategy.MeasureAllItems,
 				Header = includeHeader ? "Leading header" : null,
-				HeaderTemplate = new Controls.DataTemplate(() => new Label { Text = "Leading header", WidthRequest = headerWidth, HeightRequest = 40 }),
+				HeaderTemplate = includeHeader
+					? new Controls.DataTemplate(() => new Label { Text = "Leading header", WidthRequest = headerWidth, HeightRequest = 40 })
+					: null,
 				ItemTemplate = new Controls.DataTemplate(() =>
 				{
 					var label = new Label { LineBreakMode = LineBreakMode.NoWrap };
