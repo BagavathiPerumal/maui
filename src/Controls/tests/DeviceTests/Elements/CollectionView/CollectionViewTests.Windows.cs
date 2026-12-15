@@ -106,13 +106,16 @@ namespace Microsoft.Maui.DeviceTests
 			});
 		}
 
-		[Fact]
-		public async Task LegacyHorizontalGridOffscreenWideItemDoesNotMoveVisibleItem()
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public async Task LegacyHorizontalGridOffscreenWideItemDoesNotMoveVisibleItem(bool includeHeader)
 		{
 			SetupBuilder();
 
 			const int span = 4;
 			const int lastItemIndex = 80;
+			const double headerWidth = 120;
 			var items = Enumerable.Repeat("Item", lastItemIndex)
 				.Append(new string('W', 48)).ToArray();
 			var collectionView = new CollectionView
@@ -122,6 +125,8 @@ namespace Microsoft.Maui.DeviceTests
 				ItemsSource = items,
 				ItemsLayout = new GridItemsLayout(span, ItemsLayoutOrientation.Horizontal),
 				ItemSizingStrategy = ItemSizingStrategy.MeasureAllItems,
+				Header = includeHeader ? "Leading header" : null,
+				HeaderTemplate = new Controls.DataTemplate(() => new Label { Text = "Leading header", WidthRequest = headerWidth, HeightRequest = 40 }),
 				ItemTemplate = new Controls.DataTemplate(() =>
 				{
 					var label = new Label { LineBreakMode = LineBreakMode.NoWrap };
@@ -140,7 +145,7 @@ namespace Microsoft.Maui.DeviceTests
 				Assert.Null(gridView.ContainerFromIndex(lastItemIndex));
 
 				var initialWidth = wrapGrid.ItemWidth;
-				var requestedOffset = Math.Min(initialWidth * 2, scrollViewer.ScrollableWidth);
+				var requestedOffset = Math.Min((includeHeader ? headerWidth : 0) + initialWidth * 2, scrollViewer.ScrollableWidth);
 				scrollViewer.ChangeView(requestedOffset, null, null, true);
 				await AssertEventually(() => scrollViewer.HorizontalOffset > 0 && Math.Abs(scrollViewer.HorizontalOffset - requestedOffset) < 1);
 				gridView.UpdateLayout();

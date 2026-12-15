@@ -274,7 +274,9 @@ namespace Microsoft.Maui.Controls.Platform
 				return 0;
 			}
 
-			return Math.Max(0, (int)Math.Floor(_scrollViewer.HorizontalOffset / _wrapGrid.ItemWidth));
+			var gridOriginX = _wrapGrid.TransformToVisual(_scrollViewer)
+				.TransformPoint(new global::Windows.Foundation.Point()).X;
+			return Math.Max(0, (int)Math.Floor(-gridOriginX / _wrapGrid.ItemWidth));
 		}
 
 		void QueueHorizontalOffsetAdjustment(double adjustment, double previousHorizontalOffset, double currentHorizontalOffset)
