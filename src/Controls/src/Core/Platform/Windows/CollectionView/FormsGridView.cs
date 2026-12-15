@@ -254,52 +254,30 @@ namespace Microsoft.Maui.Controls.Platform
 
 			var previousItemWidth = _wrapGrid.ItemWidth;
 			var firstVisibleColumn = GetFirstVisibleColumn();
+			var previousHorizontalOffset = _scrollViewer?.HorizontalOffset ?? 0;
 			_measuredItemWidth = measuredWidth;
 			if (_wrapGrid.ItemWidth != measuredWidth)
 			{
 				_wrapGrid.ItemWidth = measuredWidth;
 				if (firstVisibleColumn > 0 && double.IsFinite(previousItemWidth) && previousItemWidth > 0)
 				{
-					QueueHorizontalOffsetAdjustment(firstVisibleColumn * (measuredWidth - previousItemWidth));
+					var currentHorizontalOffset = _scrollViewer?.HorizontalOffset ?? previousHorizontalOffset;
+					QueueHorizontalOffsetAdjustment(firstVisibleColumn * (measuredWidth - previousItemWidth), previousHorizontalOffset, currentHorizontalOffset);
 				}
 			}
 		}
 
 		int GetFirstVisibleColumn()
 		{
-			if (_scrollViewer is null || _scrollViewer.ViewportWidth <= 0)
+			if (_scrollViewer is null || _scrollViewer.ViewportWidth <= 0 || _wrapGrid.ItemWidth <= 0)
 			{
 				return 0;
 			}
 
-			var firstVisibleIndex = -1;
-			var firstVisibleX = double.PositiveInfinity;
-			var childCount = VisualTreeHelper.GetChildrenCount(_wrapGrid);
-			for (var i = 0; i < childCount; i++)
-			{
-				if (VisualTreeHelper.GetChild(_wrapGrid, i) is not GridViewItem container)
-				{
-					continue;
-				}
-
-				var index = IndexFromContainer(container);
-				if (index < 0)
-				{
-					continue;
-				}
-
-				var x = container.TransformToVisual(_scrollViewer).TransformPoint(new global::Windows.Foundation.Point()).X;
-				if (x + container.ActualWidth > 0 && x < _scrollViewer.ViewportWidth && x < firstVisibleX)
-				{
-					firstVisibleX = x;
-					firstVisibleIndex = index;
-				}
-			}
-
-			return firstVisibleIndex < 0 ? 0 : firstVisibleIndex / Math.Max(1, Span);
+			return Math.Max(0, (int)Math.Floor(_scrollViewer.HorizontalOffset / _wrapGrid.ItemWidth));
 		}
 
-		void QueueHorizontalOffsetAdjustment(double adjustment)
+		void QueueHorizontalOffsetAdjustment(double adjustment, double previousHorizontalOffset, double currentHorizontalOffset)
 		{
 			if (_scrollViewer is null || adjustment == 0)
 			{
@@ -308,9 +286,10 @@ namespace Microsoft.Maui.Controls.Platform
 
 			void ApplyAdjustment()
 			{
-				if (_scrollViewer is not null)
+				if (_scrollViewer is not null && Math.Abs(_scrollViewer.HorizontalOffset - currentHorizontalOffset) < 1)
 				{
-					var offset = Math.Clamp(_scrollViewer.HorizontalOffset + adjustment, 0, _scrollViewer.ScrollableWidth);
+					_scrollViewer.UpdateLayout();
+					var offset = Math.Clamp(previousHorizontalOffset + adjustment, 0, _scrollViewer.ScrollableWidth);
 					_scrollViewer.ChangeView(offset, null, null, true);
 				}
 			}

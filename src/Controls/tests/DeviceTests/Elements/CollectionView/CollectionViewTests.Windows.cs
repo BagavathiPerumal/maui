@@ -111,8 +111,93 @@ namespace Microsoft.Maui.DeviceTests
 		{
 			SetupBuilder();
 
-			const int lastItemIndex = 48;
-			var items = Enumerable.Range(0, 48).Select(index => $"Item {index}")
+			const int span = 4;
+			const int lastItemIndex = 80;
+			var items = Enumerable.Repeat("Item", lastItemIndex)
+				.Append(new string('W', 48)).ToArray();
+			var collectionView = new CollectionView
+			{
+				WidthRequest = 360,
+				HeightRequest = 320,
+				ItemsSource = items,
+				ItemsLayout = new GridItemsLayout(span, ItemsLayoutOrientation.Horizontal),
+				ItemSizingStrategy = ItemSizingStrategy.MeasureAllItems,
+				ItemTemplate = new Controls.DataTemplate(() =>
+				{
+					var label = new Label { LineBreakMode = LineBreakMode.NoWrap };
+					label.SetBinding(Label.TextProperty, ".");
+					return label;
+				})
+			};
+
+			await CreateHandlerAndAddToWindow<CollectionViewHandler>(collectionView, async handler =>
+			{
+				var gridView = Assert.IsType<FormsGridView>(handler.PlatformView);
+				var scrollViewer = gridView.GetFirstDescendant<UI.Xaml.Controls.ScrollViewer>();
+				Assert.NotNull(scrollViewer);
+				var wrapGrid = Assert.IsType<UI.Xaml.Controls.ItemsWrapGrid>(gridView.ItemsPanelRoot);
+				await AssertEventually(() => wrapGrid.ItemWidth > 0 && scrollViewer.ViewportWidth > 0 && scrollViewer.ScrollableWidth > 0);
+				Assert.Null(gridView.ContainerFromIndex(lastItemIndex));
+
+				var initialWidth = wrapGrid.ItemWidth;
+				var requestedOffset = Math.Min(initialWidth * 2, scrollViewer.ScrollableWidth);
+				scrollViewer.ChangeView(requestedOffset, null, null, true);
+				await AssertEventually(() => scrollViewer.HorizontalOffset > 0 && Math.Abs(scrollViewer.HorizontalOffset - requestedOffset) < 1);
+				gridView.UpdateLayout();
+				Assert.Null(gridView.ContainerFromIndex(lastItemIndex));
+
+				var anchorIndex = -1;
+				var anchorPosition = double.PositiveInfinity;
+				for (var index = 0; index < lastItemIndex; index++)
+				{
+					if (gridView.ContainerFromIndex(index) is not UI.Xaml.Controls.GridViewItem container || container.ActualWidth <= 0)
+					{
+						continue;
+					}
+
+					var x = container.TransformToVisual(scrollViewer).TransformPoint(new global::Windows.Foundation.Point()).X;
+					if (x + container.ActualWidth > 0 && x < scrollViewer.ViewportWidth && x < anchorPosition)
+					{
+						anchorIndex = index;
+						anchorPosition = x;
+					}
+				}
+
+				Assert.True(anchorIndex >= 0);
+				var measuredWidth = 0d;
+				wrapGrid.RegisterPropertyChangedCallback(UI.Xaml.Controls.ItemsWrapGrid.ItemWidthProperty, (_, _) =>
+				{
+					if (measuredWidth <= initialWidth + 1 && wrapGrid.ItemWidth > initialWidth + 1)
+					{
+						measuredWidth = wrapGrid.ItemWidth;
+					}
+				});
+
+				wrapGrid.CacheLength = 100;
+				await AssertEventually(() => measuredWidth > initialWidth + 1, message: "Measuring the off-screen item did not increase the grid item width.");
+				await AssertEventually(() =>
+					gridView.ContainerFromIndex(lastItemIndex) is UI.Xaml.Controls.GridViewItem { ActualWidth: > 0 },
+					message: "The off-screen item container was not realized.");
+
+				var correctionQueueDrained = false;
+				Assert.True(gridView.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => correctionQueueDrained = true));
+				await AssertEventually(() => correctionQueueDrained);
+				gridView.UpdateLayout();
+				await AssertEventually(() =>
+					gridView.ContainerFromIndex(anchorIndex) is UI.Xaml.Controls.GridViewItem anchor &&
+					Math.Abs(anchor.TransformToVisual(scrollViewer)
+						.TransformPoint(new global::Windows.Foundation.Point()).X - anchorPosition) < 1,
+					message: "The visible item moved when the off-screen item widened the grid.");
+			});
+		}
+
+		[Fact]
+		public async Task LegacyHorizontalGridQueuedWidthCorrectionDoesNotOverrideNewScrollRequest()
+		{
+			SetupBuilder();
+
+			const int lastItemIndex = 80;
+			var items = Enumerable.Repeat("Item", lastItemIndex)
 				.Append(new string('W', 48)).ToArray();
 			var collectionView = new CollectionView
 			{
@@ -139,8 +224,17 @@ namespace Microsoft.Maui.DeviceTests
 				Assert.Null(gridView.ContainerFromIndex(lastItemIndex));
 
 				var initialWidth = wrapGrid.ItemWidth;
-				var offsetBeforeMeasurement = 0d;
+				var initialOffset = Math.Min(initialWidth * 2, scrollViewer.ScrollableWidth);
+				scrollViewer.ChangeView(initialOffset, null, null, true);
+				await AssertEventually(() => scrollViewer.HorizontalOffset > 0 && Math.Abs(scrollViewer.HorizontalOffset - initialOffset) < 1);
+				initialOffset = scrollViewer.HorizontalOffset;
+
+				var requestedOffset = initialOffset / 2;
 				var measuredWidth = 0d;
+				var newScrollRequestQueued = false;
+				var newScrollRequestApplied = false;
+				var lowPriorityDrainQueued = false;
+				var lowPriorityWorkDrained = false;
 				wrapGrid.RegisterPropertyChangedCallback(UI.Xaml.Controls.ItemsWrapGrid.ItemWidthProperty, (_, _) =>
 				{
 					if (measuredWidth > initialWidth + 1 || wrapGrid.ItemWidth <= initialWidth + 1)
@@ -148,19 +242,23 @@ namespace Microsoft.Maui.DeviceTests
 						return;
 					}
 
-					offsetBeforeMeasurement = scrollViewer.HorizontalOffset;
 					measuredWidth = wrapGrid.ItemWidth;
+					newScrollRequestQueued = gridView.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+					{
+						scrollViewer.ChangeView(requestedOffset, null, null, true);
+						newScrollRequestApplied = true;
+						lowPriorityDrainQueued = gridView.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => lowPriorityWorkDrained = true);
+					});
 				});
 
-				gridView.ScrollIntoView(items[lastItemIndex]);
-				await AssertEventually(() => measuredWidth > initialWidth + 1, message: "Measuring the off-screen item did not increase the grid item width.");
+				wrapGrid.CacheLength = 100;
+				await AssertEventually(() => measuredWidth > initialWidth + 1, message: "Measuring the off-screen item did not widen the grid.");
 				await AssertEventually(() =>
 					gridView.ContainerFromIndex(lastItemIndex) is UI.Xaml.Controls.GridViewItem { ActualWidth: > 0 },
 					message: "The off-screen item container was not realized.");
-
-				var firstVisibleColumn = Math.Floor(offsetBeforeMeasurement / initialWidth);
-				var expectedOffset = offsetBeforeMeasurement + firstVisibleColumn * (measuredWidth - initialWidth);
-				await AssertEventually(() => Math.Abs(scrollViewer.HorizontalOffset - expectedOffset) < 1);
+				await AssertEventually(() => newScrollRequestQueued && newScrollRequestApplied && lowPriorityDrainQueued && lowPriorityWorkDrained);
+				await AssertEventually(() => Math.Abs(scrollViewer.HorizontalOffset - requestedOffset) < 1,
+					message: "The queued width correction overrode a newer scroll request.");
 			});
 		}
 
