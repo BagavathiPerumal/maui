@@ -30,6 +30,7 @@ public partial class CollectionViewHandler2
 		[SelectableItemsView.SelectedItemsProperty.PropertyName] = MapSelectedItems,
 		[SelectableItemsView.SelectionModeProperty.PropertyName] = MapSelectionMode,
 		[StructuredItemsView.ItemSizingStrategyProperty.PropertyName] = MapItemSizingStrategy,
+		[StructuredItemsView.ItemsLayoutProperty.PropertyName] = MapItemsLayout,
 
 	};
 }
@@ -75,11 +76,29 @@ public partial class CollectionViewHandler2 : ReorderableItemsViewHandler2<Reord
 	public static void MapItemSizingStrategy(CollectionViewHandler2 handler, ItemsView itemsView)
 	{
 		handler.InvalidateFirstItemSize();
+		if (handler.PlatformView is MauiItemsView platformView)
+		{
+			platformView.ResetItemWidth();
+		}
 		handler.UpdateItemsSource();
+	}
+
+	public static void MapItemsLayout(CollectionViewHandler2 handler, ItemsView itemsView)
+	{
+		handler.InvalidateFirstItemSize();
+		if (handler.PlatformView is MauiItemsView platformView)
+		{
+			platformView.ResetItemWidth();
+		}
+		ItemsViewHandler2<ReorderableItemsView>.MapItemsLayout(handler, itemsView);
 	}
 
 	public static void MapItemsSource(CollectionViewHandler2 handler, SelectableItemsView itemsView)
 	{
+		if (handler.PlatformView is MauiItemsView platformView)
+		{
+			platformView.ResetItemWidth();
+		}
 		ItemsViewHandler2<ReorderableItemsView>.MapItemsSource(handler, itemsView);
 	}
 
@@ -156,7 +175,9 @@ public partial class CollectionViewHandler2 : ReorderableItemsViewHandler2<Reord
 	/// </summary>
 	internal global::Windows.Foundation.Size GetCachedFirstItemSize()
 	{
-		if (VirtualView is CollectionView cv && cv.ItemSizingStrategy == ItemSizingStrategy.MeasureFirstItem)
+		if (VirtualView is CollectionView cv &&
+			cv.ItemSizingStrategy == ItemSizingStrategy.MeasureFirstItem &&
+			cv.ItemsLayout is LinearItemsLayout)
 		{
 			return _firstItemMeasuredSize;
 		}
@@ -168,7 +189,9 @@ public partial class CollectionViewHandler2 : ReorderableItemsViewHandler2<Reord
 	/// </summary>
 	internal void SetCachedFirstItemSize(global::Windows.Foundation.Size size)
 	{
-		if (VirtualView is CollectionView cv && cv.ItemSizingStrategy == ItemSizingStrategy.MeasureFirstItem)
+		if (VirtualView is CollectionView cv &&
+			cv.ItemSizingStrategy == ItemSizingStrategy.MeasureFirstItem &&
+			cv.ItemsLayout is LinearItemsLayout)
 		{
 			_firstItemMeasuredSize = size;
 		}

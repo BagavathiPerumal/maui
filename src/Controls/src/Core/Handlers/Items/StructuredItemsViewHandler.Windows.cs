@@ -100,6 +100,11 @@ namespace Microsoft.Maui.Controls.Handlers.Items
 
 		public static void MapItemsLayout(StructuredItemsViewHandler<TItemsView> handler, StructuredItemsView itemsView)
 		{
+			if (itemsView is CollectionView && handler.PlatformView is { } platformView)
+			{
+				ItemContentControl.ClearEstimatedItemSize(platformView);
+			}
+
 			handler.UpdateItemsLayout();
 		}
 
@@ -108,6 +113,7 @@ namespace Microsoft.Maui.Controls.Handlers.Items
 			if (handler.ListViewBase is FormsGridView gridView)
 			{
 				gridView.ItemSizingStrategy = itemsView.ItemSizingStrategy;
+				gridView.ResetItemWidth();
 			}
 		}
 
@@ -468,6 +474,7 @@ namespace Microsoft.Maui.Controls.Handlers.Items
 		{
 			if (ListViewBase is FormsGridView formsGridView)
 			{
+				formsGridView.ResetItemWidth();
 				formsGridView.Span = ((GridItemsLayout)Layout).Span;
 			}
 		}
@@ -477,6 +484,7 @@ namespace Microsoft.Maui.Controls.Handlers.Items
 			if (ListViewBase is FormsGridView formsGridView && Layout is GridItemsLayout gridLayout)
 			{
 				formsGridView.ItemContainerStyle = GetItemContainerStyle(gridLayout);
+				formsGridView.ResetItemWidth();
 			}
 
 			if (Layout is LinearItemsLayout linearItemsLayout)

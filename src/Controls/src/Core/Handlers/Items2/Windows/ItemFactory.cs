@@ -207,6 +207,9 @@ internal partial class ItemFactory(ItemsView view) : IElementFactory
 				// refreshing, the wrapper keeps its original role, causing incorrect template or
 				// selectability behavior.
 				wrapper.IsHeaderOrFooter = isHeaderOrFooter;
+				wrapper.IsCollectionViewItem = !isHeaderOrFooter &&
+					templateContext.MauiDataTemplate is not null &&
+					ReferenceEquals(templateContext.MauiDataTemplate, itemsView.ItemTemplate);
 				if (isHeaderOrFooter)
 				{
 					// Cache the default template once for later restoration
@@ -395,6 +398,8 @@ internal partial class ElementWrapper : ContentControl
 	/// <summary>Whether this wrapper hosts a group header or footer (excluded from size caching).</summary>
 	public bool IsHeaderOrFooter { get; set; }
 
+	internal bool IsCollectionViewItem { get; set; }
+
 	// Stored so RecycleElement can unsubscribe without a flag — mirrors iOS prepareForReuse.
 	SizeChangedEventHandler? _contentSizeChangedHandler;
 	FrameworkElement? _observedContent;
@@ -580,14 +585,35 @@ internal partial class ElementWrapper : ContentControl
 		}
 		return null;
 	}
+
+	MauiItemsView? GetSizingItemsView()
+	{
+		if (!IsCollectionViewItem ||
+			IsHeaderOrFooter ||
+			GetCollectionViewHandler() is not { } handler ||
+			handler.VirtualView is not CollectionView
+			{
+				ItemSizingStrategy: ItemSizingStrategy.MeasureAllItems,
+				ItemsLayout: GridItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal }
+			} ||
+			handler.PlatformView is not MauiItemsView itemsView)
+		{
+			return null;
+		}
+
+		return itemsView;
+	}
+
 	protected override global::Windows.Foundation.Size MeasureOverride(global::Windows.Foundation.Size availableSize)
 	{
 		EnsurePlatformViewCreated();
 		var handler = GetCollectionViewHandler();
+		var sizingItemsView = GetSizingItemsView();
 		// Check if we should use cached first item size.
 		// Headers and footers always measure at their natural size — never pin them to the
 		// cached regular-item extent (e.g. a 100px FlexLayout would bloat every header).
 		var cachedSize = handler?.GetCachedFirstItemSize() ?? global::Windows.Foundation.Size.Empty;
+
 		if (!cachedSize.IsEmpty && !IsHeaderOrFooter)
 		{
 			// For MeasureFirstItem: pin ONLY the along-axis (scroll direction) to the
@@ -612,7 +638,26 @@ internal partial class ElementWrapper : ContentControl
 			return constrainedSize;
 		}
 		// Measure normally with the original available size
-		var measuredSize = base.MeasureOverride(availableSize);
+		var measureSize = availableSize;
+		if (sizingItemsView is not null)
+		{
+			measureSize = new global::Windows.Foundation.Size(double.PositiveInfinity, availableSize.Height);
+		}
+
+		var measuredSize = base.MeasureOverride(measureSize);
+		if (sizingItemsView is not null)
+		{
+			var naturalWidth = measuredSize.Width;
+			sizingItemsView.ReportItemWidth(this, naturalWidth);
+			if (double.IsFinite(availableSize.Width))
+			{
+				var constrainedSize = base.MeasureOverride(availableSize);
+				measuredSize = new global::Windows.Foundation.Size(
+					double.IsFinite(naturalWidth) ? Math.Max(constrainedSize.Width, naturalWidth) : constrainedSize.Width,
+					constrainedSize.Height);
+			}
+		}
+
 		// Cache the size if this is the first item being measured and the size is valid
 		if (handler != null && !IsHeaderOrFooter && measuredSize.Width > 0 && measuredSize.Height > 0)
 		{

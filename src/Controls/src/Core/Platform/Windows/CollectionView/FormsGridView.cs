@@ -1,5 +1,6 @@
 #nullable disable
 using System;
+using System.Collections.Generic;
 using System.Collections.Specialized;
 using Microsoft.Maui.Graphics;
 using Microsoft.UI.Dispatching;
@@ -34,10 +35,12 @@ namespace Microsoft.Maui.Controls.Platform
 		bool _horizontalOffsetAdjustmentQueued;
 		(int Column, double ItemWidth, double Offset, double ExpectedOffset)? _horizontalAnchor;
 		DispatcherQueueHandler _applyHorizontalOffsetAdjustment;
-
 		internal bool UsesMeasuredItemWidth =>
 			MeasuresAllHorizontalGridItems && _orientation == Orientation.Horizontal &&
 			ItemSizingStrategy == ItemSizingStrategy.MeasureAllItems;
+		double _desiredItemWidth;
+		bool _itemWidthUpdatePending;
+		readonly Dictionary<ItemContentControl, double> _pendingItemWidths = new();
 
 		public FormsGridView()
 		{
@@ -46,13 +49,13 @@ namespace Microsoft.Maui.Controls.Platform
 			DefaultStyleKey = typeof(FormsGridView);
 
 			RegisterPropertyChangedCallback(ItemsPanelProperty, ItemsPanelChanged);
+			RegisterPropertyChangedCallback(ItemsSourceProperty, ItemSizingChanged);
+			RegisterPropertyChangedCallback(ItemTemplateProperty, ItemSizingChanged);
+			RegisterPropertyChangedCallback(ItemContainerStyleProperty, ItemSizingChanged);
 			ChoosingItemContainer += OnChoosingItemContainer;
 
 			if (MeasuresAllHorizontalGridItems)
 			{
-				RegisterPropertyChangedCallback(ItemsSourceProperty, ResetMeasuredItemWidth);
-				RegisterPropertyChangedCallback(ItemTemplateProperty, ResetMeasuredItemWidth);
-				RegisterPropertyChangedCallback(ItemContainerStyleProperty, ResetMeasuredItemWidth);
 				ContainerContentChanging += OnContainerContentChanging;
 			}
 		}
@@ -119,9 +122,9 @@ namespace Microsoft.Maui.Controls.Platform
 			get => _orientation;
 			set
 			{
-				if (_orientation != value && UsesMeasuredItemWidth)
+				if (_orientation != value)
 				{
-					ResetMeasuredItemWidth();
+					ResetItemWidth();
 				}
 				_orientation = value;
 				if (_orientation == Orientation.Horizontal)
@@ -194,6 +197,90 @@ namespace Microsoft.Maui.Controls.Platform
 			}
 		}
 
+		internal void ResetItemWidth()
+		{
+			ResetMeasuredItemWidth();
+
+			if (_orientation != Orientation.Horizontal || _wrapGrid == null)
+			{
+				return;
+			}
+
+			_wrapGrid.InvalidateMeasure();
+
+			for (int i = 0; i < VisualTreeHelper.GetChildrenCount(_wrapGrid); i++)
+			{
+				if (VisualTreeHelper.GetChild(_wrapGrid, i) is GridViewItem container)
+				{
+					container.GetFirstDescendant<ItemContentControl>()?.InvalidateMeasure();
+				}
+			}
+		}
+
+		protected override void OnItemsChanged(object e)
+		{
+			base.OnItemsChanged(e);
+			ResetItemWidth();
+		}
+
+		internal void ReportItemWidth(ItemContentControl content, double width)
+		{
+			if (_orientation != Orientation.Horizontal || !double.IsFinite(width) || width <= 0)
+			{
+				return;
+			}
+
+			if (_desiredItemWidth == 0 && _wrapGrid != null && !double.IsNaN(_wrapGrid.ItemWidth))
+			{
+				return;
+			}
+
+			_pendingItemWidths[content] = width;
+			ScheduleItemWidthUpdate();
+		}
+
+		void ScheduleItemWidthUpdate()
+		{
+			if (_itemWidthUpdatePending)
+			{
+				return;
+			}
+
+			_itemWidthUpdatePending = true;
+			if (!DispatcherQueue.TryEnqueue(ApplyItemWidth))
+			{
+				ApplyItemWidth();
+			}
+		}
+
+		void ApplyItemWidth()
+		{
+			_itemWidthUpdatePending = false;
+
+			foreach (var entry in _pendingItemWidths)
+			{
+				var content = entry.Key;
+				if (ContainerFromItem(content.FormsDataContext) is not GridViewItem container ||
+					container.GetFirstDescendant<ItemContentControl>() != content)
+				{
+					continue;
+				}
+
+				var padding = container.Padding;
+				var border = container.BorderThickness;
+				var margin = container.Margin;
+				var width = Math.Max(container.MinWidth,
+					entry.Value + padding.Left + padding.Right + border.Left + border.Right);
+				_desiredItemWidth = Math.Max(_desiredItemWidth, Math.Ceiling(width + margin.Left + margin.Right));
+			}
+			_pendingItemWidths.Clear();
+
+			if (_orientation == Orientation.Horizontal && _wrapGrid != null && _desiredItemWidth > 0)
+			{
+				UpdateMeasuredItemWidth(Math.Max(_desiredItemWidth, _measuredItemWidth));
+			}
+		}
+
 		internal void OnItemsChanged(object sender, NotifyCollectionChangedEventArgs e)
 		{
 			if (!UsesMeasuredItemWidth ||
@@ -222,14 +309,9 @@ namespace Microsoft.Maui.Controls.Platform
 			}
 		}
 
-		void ResetMeasuredItemWidth(DependencyObject sender, DependencyProperty property)
+		void ItemSizingChanged(DependencyObject sender, DependencyProperty property)
 		{
-			if (!UsesMeasuredItemWidth)
-			{
-				return;
-			}
-
-			ResetMeasuredItemWidth();
+			ResetItemWidth();
 			if (property == ItemContainerStyleProperty)
 			{
 				UpdateItemSize();
@@ -239,12 +321,19 @@ namespace Microsoft.Maui.Controls.Platform
 		void ResetMeasuredItemWidth()
 		{
 			_measuredItemWidth = 0;
+			_desiredItemWidth = 0;
+			_pendingItemWidths.Clear();
 			_horizontalAnchor = null;
 			_wrapGrid?.ClearValue(ItemsWrapGrid.ItemWidthProperty);
 		}
 
 		void WrapGridSizeChanged(object sender, SizeChangedEventArgs e)
 		{
+			if (_orientation == Orientation.Horizontal && e.NewSize.Height != e.PreviousSize.Height)
+			{
+				ResetItemWidth();
+			}
+
 			UpdateItemSize(remeasureItems: false);
 		}
 
@@ -284,7 +373,12 @@ namespace Microsoft.Maui.Controls.Platform
 
 			var constraint = new global::Windows.Foundation.Size(double.PositiveInfinity, _wrapGrid.ItemHeight);
 			container.Measure(constraint);
-			var measuredWidth = Math.Max(_measuredItemWidth, container.DesiredSize.Width);
+			UpdateMeasuredItemWidth(container.DesiredSize.Width);
+		}
+
+		void UpdateMeasuredItemWidth(double width)
+		{
+			var measuredWidth = Math.Max(_measuredItemWidth, width);
 			if (measuredWidth <= _measuredItemWidth)
 			{
 				return;
@@ -423,6 +517,11 @@ namespace Microsoft.Maui.Controls.Platform
 							_wrapGrid.ClearValue(ItemsWrapGrid.ItemWidthProperty);
 						}
 						_measuredItemWidth = measuredWidth;
+					}
+
+					if (_desiredItemWidth > 0 && _wrapGrid.ItemWidth != _desiredItemWidth)
+					{
+						ScheduleItemWidthUpdate();
 					}
 				}
 				else if (Span > 1)

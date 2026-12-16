@@ -163,6 +163,11 @@ public abstract class ItemsViewHandler2<TItemsView> : ViewHandler<TItemsView, WI
 
 	public static void MapItemTemplate(ItemsViewHandler2<TItemsView> handler, ItemsView itemsView)
 	{
+		if (handler.PlatformView is MauiItemsView platformView)
+		{
+			platformView.ResetItemWidth();
+		}
+
 		// Only invalidate cache if:
 		// 1. ItemSizingStrategy is MeasureFirstItem
 		// 2. Control is already loaded (runtime template change, not initial load)
@@ -936,6 +941,11 @@ public abstract class ItemsViewHandler2<TItemsView> : ViewHandler<TItemsView, WI
 		if (PlatformView.Layout is UniformGridLayout listViewLayout &&
 			Layout is GridItemsLayout gridItemsLayout)
 		{
+			if (PlatformView is MauiItemsView mauiItemsView)
+			{
+				mauiItemsView.ResetItemWidth();
+			}
+
 			listViewLayout.MaximumRowsOrColumns = gridItemsLayout.Span;
 			ApplyMinItemSizeForSpan(listViewLayout, gridItemsLayout);
 		}
@@ -946,6 +956,11 @@ public abstract class ItemsViewHandler2<TItemsView> : ViewHandler<TItemsView, WI
 		if (PlatformView.Layout is UniformGridLayout listViewLayout &&
 			Layout is GridItemsLayout gridItemsLayout)
 		{
+			if (PlatformView is MauiItemsView mauiItemsView)
+			{
+				mauiItemsView.ResetItemWidth();
+			}
+
 			listViewLayout.MinColumnSpacing = gridItemsLayout.HorizontalItemSpacing;
 			listViewLayout.MinRowSpacing = gridItemsLayout.VerticalItemSpacing;
 			ApplyMinItemSizeForSpan(listViewLayout, gridItemsLayout);
