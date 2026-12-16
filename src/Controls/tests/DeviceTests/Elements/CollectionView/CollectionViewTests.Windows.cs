@@ -321,6 +321,111 @@ namespace Microsoft.Maui.DeviceTests
 			});
 		}
 
+		[Fact]
+		public async Task LegacyHorizontalGridDoesNotTruncateLongItemText()
+		{
+			SetupBuilder();
+
+			var collectionView = CreateHorizontalGridWithLongItemText();
+			await CreateHandlerAndAddToWindow<CollectionViewHandler>(collectionView, async handler =>
+			{
+				await AssertHorizontalGridTextIsNotTruncated(handler.PlatformView);
+			});
+		}
+
+		[Fact]
+		public async Task CollectionView2HorizontalGridDoesNotTruncateLongItemText()
+		{
+			SetupBuilderCollectionView2();
+
+			var collectionView = CreateHorizontalGridWithLongItemText();
+			await CreateHandlerAndAddToWindow<CollectionViewHandler2>(collectionView, async handler =>
+			{
+				await AssertHorizontalGridTextIsNotTruncated(handler.PlatformView);
+			});
+		}
+
+		static CollectionView CreateHorizontalGridWithLongItemText()
+		{
+			var longName = "Golden Snub-nosed Monkey";
+			var longLocation = "Southern Cameroon, Gabon, Equatorial Guinea, and Congo";
+			var items = new[]
+			{
+				new { Name = "Baboon", Location = "Africa & Asia" },
+				new { Name = longName, Location = "China" },
+				new { Name = "Mandrill", Location = longLocation }
+			};
+
+			return new CollectionView
+			{
+				WidthRequest = 500,
+				HeightRequest = 300,
+				ItemSizingStrategy = ItemSizingStrategy.MeasureAllItems,
+				ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Horizontal),
+				Header = new VerticalStackLayout
+				{
+					Background = Colors.LightGray,
+					Children = { new Label { Text = "Monkeys" } }
+				},
+				Footer = new VerticalStackLayout
+				{
+					Background = Colors.LightGray,
+					Children = { new Label { Text = "Friends of Xamarin Monkeys" } }
+				},
+				ItemsSource = items,
+				ItemTemplate = new Controls.DataTemplate(() =>
+				{
+					var name = new Label { FontAttributes = FontAttributes.Bold, LineBreakMode = LineBreakMode.NoWrap };
+					name.SetBinding(Label.TextProperty, "Name");
+					var location = new Label { FontAttributes = FontAttributes.Italic, LineBreakMode = LineBreakMode.NoWrap };
+					location.SetBinding(Label.TextProperty, "Location");
+					var image = new BoxView { Color = Colors.Gray, HeightRequest = 60, WidthRequest = 60 };
+					Grid.SetRowSpan(image, 2);
+
+					var item = new Grid
+					{
+						Padding = 10,
+						RowDefinitions =
+						{
+							new RowDefinition { Height = GridLength.Auto },
+							new RowDefinition { Height = GridLength.Auto }
+						},
+						ColumnDefinitions =
+						{
+							new ColumnDefinition { Width = GridLength.Auto },
+							new ColumnDefinition { Width = GridLength.Auto }
+						}
+					};
+					item.Add(image, 0, 0);
+					item.Add(name, 0, 1);
+					item.Add(location, 1, 1);
+					return item;
+				})
+			};
+		}
+
+		static async Task AssertHorizontalGridTextIsNotTruncated(FrameworkElement platformView)
+		{
+			await AssertTextIsNotTruncated(platformView, "Golden Snub-nosed Monkey");
+			await AssertTextIsNotTruncated(platformView, "Southern Cameroon, Gabon, Equatorial Guinea, and Congo");
+		}
+
+		static async Task AssertTextIsNotTruncated(FrameworkElement platformView, string text)
+		{
+			UI.Xaml.Controls.TextBlock textBlock = null!;
+			await AssertEventually(() =>
+			{
+				textBlock = platformView.GetChildren<UI.Xaml.Controls.TextBlock>()
+					.FirstOrDefault(block => block.Text == text && block.IsLoaded && block.ActualWidth > 0);
+				return textBlock is not null;
+			});
+
+			var actualWidth = textBlock!.ActualWidth;
+			textBlock.Measure(new global::Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+			Assert.True(actualWidth >= textBlock.DesiredSize.Width - 1,
+				$"Expected '{text}' to fit in {actualWidth} DIP, but its unbounded width is {textBlock.DesiredSize.Width} DIP.");
+		}
+
 		[Theory]
 		[InlineData(false, 140)]
 		[InlineData(true, 88)]
