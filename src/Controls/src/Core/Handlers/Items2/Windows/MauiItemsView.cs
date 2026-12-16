@@ -42,6 +42,9 @@ internal partial class MauiItemsView : UI.Xaml.Controls.ItemsView, IEmptyView
 	bool _automationSetUpdateQueued;
 	int _automationDataItemCount = -1;
 	List<int>? _automationExcludedIndexes;
+	double _desiredItemWidth;
+	bool _itemWidthUpdatePending;
+	readonly Dictionary<ElementWrapper, double> _pendingItemWidths = new();
 	readonly ItemsViewAccessibilityHelper _accessibilityHelper;
 
 	internal ScrollViewer? ScrollViewerControl => _scrollViewer;
@@ -62,8 +65,17 @@ internal partial class MauiItemsView : UI.Xaml.Controls.ItemsView, IEmptyView
 		// viewport during scroll. This is unexpected for a data list in MAUI.
 		// See also OnApplyTemplate where this is re-applied after template inflation.
 		ItemTransitionProvider = null;
+		SizeChanged += OnSizeChanged;
 
 		ApplyItemContainerResourceOverrides();
+	}
+
+	void OnSizeChanged(object sender, SizeChangedEventArgs e)
+	{
+		if (_isHorizontalLayout && e.NewSize.Height != e.PreviousSize.Height)
+		{
+			ResetItemWidth();
+		}
 	}
 
 	protected override AutomationPeer OnCreateAutomationPeer() => new MauiItemsViewAutomationPeer(this);
@@ -436,8 +448,130 @@ internal partial class MauiItemsView : UI.Xaml.Controls.ItemsView, IEmptyView
 	/// <summary>Sets the layout orientation and updates the visual tree accordingly.</summary>
 	internal void SetLayoutOrientation(bool isHorizontal)
 	{
+		ResetItemWidth();
 		_isHorizontalLayout = isHorizontal;
 		ApplyLayoutOrientation();
+	}
+
+	internal void ResetItemWidth()
+	{
+		bool hasMeasuredWidth = _desiredItemWidth > 0;
+		_desiredItemWidth = 0;
+		_pendingItemWidths.Clear();
+
+		if (Layout is not UniformGridLayout layout)
+		{
+			return;
+		}
+
+		if (hasMeasuredWidth)
+		{
+			layout.MinItemWidth = double.NaN;
+		}
+		ItemsRepeaterControl?.InvalidateMeasure();
+
+		if (ItemsRepeaterControl is not ItemsRepeater repeater)
+		{
+			return;
+		}
+
+		for (int i = 0; i < VisualTreeHelper.GetChildrenCount(repeater); i++)
+		{
+			if (VisualTreeHelper.GetChild(repeater, i) is ItemContainer { Child: ElementWrapper wrapper })
+			{
+				wrapper.InvalidateMeasure();
+			}
+		}
+	}
+
+	internal void ReportItemWidth(ElementWrapper content, double width)
+	{
+		if (!_isHorizontalLayout || Layout is not UniformGridLayout layout ||
+			!double.IsFinite(width) || width <= 0)
+		{
+			return;
+		}
+
+		if (_desiredItemWidth == 0 && layout.MinItemWidth > 0)
+		{
+			return;
+		}
+
+		_pendingItemWidths[content] = width;
+		ScheduleItemWidthUpdate();
+	}
+
+	void ScheduleItemWidthUpdate()
+	{
+		if (_itemWidthUpdatePending)
+		{
+			return;
+		}
+
+		_itemWidthUpdatePending = true;
+		if (!DispatcherQueue.TryEnqueue(ApplyItemWidth))
+		{
+			ApplyItemWidth();
+		}
+	}
+
+	void ApplyItemWidth()
+	{
+		_itemWidthUpdatePending = false;
+		var repeater = ItemsRepeaterControl;
+
+		foreach (var entry in _pendingItemWidths)
+		{
+			var content = entry.Key;
+			if (repeater is null ||
+				!content.IsCollectionViewItem ||
+				content.IsHeaderOrFooter ||
+				FindItemContainer(content, repeater) is not { } container)
+			{
+				continue;
+			}
+
+			var padding = container.Padding;
+			var border = container.BorderThickness;
+			var margin = container.Margin;
+			var contentMargin = content.Margin;
+			var width = Math.Max(container.MinWidth,
+				entry.Value + contentMargin.Left + contentMargin.Right +
+				padding.Left + padding.Right + border.Left + border.Right);
+			_desiredItemWidth = Math.Max(_desiredItemWidth, Math.Ceiling(width + margin.Left + margin.Right));
+		}
+		_pendingItemWidths.Clear();
+
+		if (_isHorizontalLayout && Layout is UniformGridLayout layout && _desiredItemWidth > 0 &&
+			layout.MinItemWidth != _desiredItemWidth)
+		{
+			var previousMinItemWidth = layout.MinItemWidth;
+			layout.MinItemWidth = _desiredItemWidth;
+			System.Diagnostics.Debug.WriteLine(
+				$"[CV2 ItemWidth] MinItemWidth changed: {previousMinItemWidth} -> {layout.MinItemWidth}.");
+			repeater?.InvalidateMeasure();
+		}
+	}
+
+	static ItemContainer? FindItemContainer(ElementWrapper content, ItemsRepeater repeater)
+	{
+		ItemContainer? container = null;
+		for (DependencyObject? element = VisualTreeHelper.GetParent(content);
+			element is not null;
+			element = VisualTreeHelper.GetParent(element))
+		{
+			if (ReferenceEquals(element, repeater))
+			{
+				return container;
+			}
+
+			if (element is ItemContainer itemContainer && ReferenceEquals(itemContainer.Child, content))
+			{
+				container = itemContainer;
+			}
+		}
+
+		return null;
 	}
 
 	void ApplyLayoutOrientation()

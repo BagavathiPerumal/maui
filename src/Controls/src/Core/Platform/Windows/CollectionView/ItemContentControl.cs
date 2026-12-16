@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Maui.Controls.Internals;
 using Microsoft.Maui.Controls.Platform;
 using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Platform;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -22,12 +23,36 @@ namespace Microsoft.Maui.Controls.Platform
 		IViewHandler _handler;
 		DataTemplate _currentTemplate;
 		bool _isMeasureInvalidationPending;
+		double _naturalItemWidth;
 
 		public ItemContentControl()
 		{
 			DefaultStyleKey = typeof(ItemContentControl);
 			IsTabStop = false;
 			DataContextChanged += OnDataContextChanged;
+			Loaded += OnLoaded;
+		}
+
+		void OnLoaded(object sender, RoutedEventArgs e)
+		{
+			GetSizingGridView()?.ReportItemWidth(this, _naturalItemWidth);
+		}
+
+		FormsGridView GetSizingGridView()
+		{
+			if (ItemWidth == default &&
+				FormsContainer is StructuredItemsView
+				{
+					ItemSizingStrategy: ItemSizingStrategy.MeasureAllItems,
+					ItemsLayout: GridItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal }
+				} itemsView &&
+				FormsDataTemplate == itemsView.ItemTemplate &&
+				itemsView.Handler?.PlatformView is FormsGridView gridView)
+			{
+				return gridView;
+			}
+
+			return null;
 		}
 
 		internal bool IsHeaderOrFooter => DataContext is ItemTemplateContext { IsHeaderOrFooter: true };
@@ -227,6 +252,7 @@ namespace Microsoft.Maui.Controls.Platform
 
 		internal void Realize()
 		{
+			_naturalItemWidth = 0;
 			var dataContext = FormsDataContext;
 			var dataTemplate = FormsDataTemplate;
 			var container = FormsContainer;
@@ -426,13 +452,25 @@ namespace Microsoft.Maui.Controls.Platform
 
 			var width = ItemWidth == default ? availableSize.Width : ItemWidth;
 			var height = ItemHeight == default ? availableSize.Height : ItemHeight;
+			var gridView = GetSizingGridView();
 
 			// I realize if ItemWidth and ItemHeight are set that this call seems pointless, but it's not.
 			// From what I can tell, calling `base.MeasureOverride` causes the `ContentControl` to realize its content
 			// and build its visual tree. So, in order to just play nice with the WinUI `ContentControl` we always
 			// call base.MeasureOverride, so that we don't short circuit whatever bookkeeping it needs to do.
 
-			var measureSize = base.MeasureOverride(new WSize(width, height));
+			var measureSize = base.MeasureOverride(new WSize(gridView != null ? double.PositiveInfinity : width, height));
+
+			if (gridView != null)
+			{
+				_naturalItemWidth = measureSize.Width;
+				gridView.ReportItemWidth(this, _naturalItemWidth);
+
+				if (double.IsFinite(width))
+				{
+					measureSize = base.MeasureOverride(new WSize(width, height));
+				}
+			}
 
 			var desiredSize = new WSize(Max(measureSize.Width, width), Max(measureSize.Height, height));
 
@@ -448,7 +486,9 @@ namespace Microsoft.Maui.Controls.Platform
 
 		WSize? GetEstimatedItemSize()
 		{
-			if (GetOwner() is ListViewBase owner && EstimatedItemSizes.TryGetValue(owner, out var estimate))
+			if (FormsContainer is CollectionView { ItemsLayout: LinearItemsLayout } &&
+				GetOwner() is ListViewBase owner &&
+				EstimatedItemSizes.TryGetValue(owner, out var estimate))
 			{
 				return estimate.Value;
 			}
@@ -458,7 +498,9 @@ namespace Microsoft.Maui.Controls.Platform
 
 		void UpdateEstimatedItemSize(WSize desiredSize)
 		{
-			if (FormsContainer is not CollectionView collectionView || desiredSize.Width <= 0 || desiredSize.Height <= 0
+			if (FormsContainer is not CollectionView collectionView ||
+				collectionView.ItemsLayout is not LinearItemsLayout ||
+				desiredSize.Width <= 0 || desiredSize.Height <= 0
 				|| DataContext is ItemTemplateContext { IsHeaderOrFooter: true } or GroupHeaderItemTemplateContext or GroupFooterItemTemplateContext
 				|| !double.IsFinite(desiredSize.Width) || !double.IsFinite(desiredSize.Height))
 			{
