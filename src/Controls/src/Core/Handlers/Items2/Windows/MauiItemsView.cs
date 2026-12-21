@@ -49,6 +49,8 @@ internal partial class MauiItemsView : UI.Xaml.Controls.ItemsView, IEmptyView
 
 	internal ScrollViewer? ScrollViewerControl => _scrollViewer;
 	internal event Action<int>? ContainerPrepared;
+	internal bool MeasuresAllHorizontalGridItems { get; } =
+		AppContext.TryGetSwitch(FormsGridView.MeasureAllHorizontalGridItemsSwitch, out var enabled) && enabled;
 
 	public MauiItemsView()
 	{

@@ -46,11 +46,10 @@ namespace Microsoft.Maui.Controls.Platform
 			if (ItemWidth == default &&
 				FormsContainer is StructuredItemsView
 				{
-					ItemSizingStrategy: ItemSizingStrategy.MeasureAllItems,
 					ItemsLayout: GridItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal }
 				} itemsView &&
 				FormsDataTemplate == itemsView.ItemTemplate &&
-				itemsView.Handler?.PlatformView is FormsGridView gridView)
+				itemsView.Handler?.PlatformView is FormsGridView { MeasuresAllHorizontalGridItems: true } gridView)
 			{
 				return gridView;
 			}

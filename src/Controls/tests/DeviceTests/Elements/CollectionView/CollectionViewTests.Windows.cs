@@ -329,7 +329,20 @@ namespace Microsoft.Maui.DeviceTests
 			SetupBuilder();
 
 			var collectionView = CreateHorizontalGridWithLongItemText();
-			await CreateHandlerAndAddToWindow<CollectionViewHandler>(collectionView, async handler =>
+			await RunLegacyHorizontalGridSizingTest(collectionView, async handler =>
+			{
+				await AssertHorizontalGridTextIsNotTruncated(handler.PlatformView);
+			});
+		}
+
+		[Fact]
+		public async Task LegacyHorizontalGridDoesNotTruncateLongItemTextWithMeasureFirstItemWhenOptedIn()
+		{
+			SetupBuilder();
+
+			var collectionView = CreateHorizontalGridWithLongItemText();
+			collectionView.ItemSizingStrategy = ItemSizingStrategy.MeasureFirstItem;
+			await RunLegacyHorizontalGridSizingTest(collectionView, async handler =>
 			{
 				await AssertHorizontalGridTextIsNotTruncated(handler.PlatformView);
 			});
@@ -341,9 +354,153 @@ namespace Microsoft.Maui.DeviceTests
 			SetupBuilderCollectionView2();
 
 			var collectionView = CreateHorizontalGridWithLongItemText();
-			await CreateHandlerAndAddToWindow<CollectionViewHandler2>(collectionView, async handler =>
+			await RunCollectionView2HorizontalGridSizingTest(collectionView, async handler =>
 			{
 				await AssertHorizontalGridTextIsNotTruncated(handler.PlatformView);
+			});
+		}
+
+		[Fact]
+		public async Task CollectionView2HorizontalGridDoesNotTruncateLongItemTextWithMeasureFirstItemWhenOptedIn()
+		{
+			SetupBuilderCollectionView2();
+
+			var collectionView = CreateHorizontalGridWithLongItemText();
+			collectionView.ItemSizingStrategy = ItemSizingStrategy.MeasureFirstItem;
+			await RunCollectionView2HorizontalGridSizingTest(collectionView, async handler =>
+			{
+				await AssertHorizontalGridTextIsNotTruncated(handler.PlatformView);
+			});
+		}
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public async Task CollectionView2HorizontalGridOnlyMeasuresAllItemWidthsWhenOptedIn(bool optIn)
+		{
+			SetupBuilderCollectionView2();
+
+			var items = new[] { "A", "Capuchin Monkey Squirrel Monkey" };
+			var collectionView = new CollectionView
+			{
+				WidthRequest = 400,
+				HeightRequest = 300,
+				ItemsSource = items,
+				ItemsLayout = new GridItemsLayout(1, ItemsLayoutOrientation.Horizontal),
+				ItemSizingStrategy = ItemSizingStrategy.MeasureAllItems,
+				ItemTemplate = new Controls.DataTemplate(() =>
+				{
+					var label = new Label { LineBreakMode = LineBreakMode.WordWrap };
+					label.SetBinding(Label.TextProperty, ".");
+					return label;
+				})
+			};
+
+			await RunCollectionView2HorizontalGridSizingTest(collectionView, async handler =>
+			{
+				var platformView = handler.PlatformView;
+				await AssertEventually(() => platformView.GetChildren<UI.Xaml.Controls.TextBlock>()
+					.Any(text => text.Text == items[1] && text.ActualHeight > 0));
+
+				var text = platformView.GetChildren<UI.Xaml.Controls.TextBlock>()
+					.First(block => block.Text == items[1]);
+				var widthProbe = new UI.Xaml.Controls.TextBlock
+				{
+					Text = items[1],
+					FontFamily = text.FontFamily,
+					FontSize = text.FontSize,
+					FontWeight = text.FontWeight,
+					FontStyle = text.FontStyle
+				};
+				widthProbe.Measure(new global::Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+				var requiredWidth = widthProbe.DesiredSize.Width;
+				var layout = Assert.IsType<UI.Xaml.Controls.UniformGridLayout>(platformView.Layout);
+
+				if (!optIn)
+				{
+					Assert.True(text.ActualHeight > widthProbe.DesiredSize.Height);
+					Assert.True(text.ActualWidth < requiredWidth);
+					return;
+				}
+
+				await AssertEventually(() => layout.MinItemWidth >= requiredWidth - 1);
+			}, optIn);
+		}
+
+		[Theory]
+		[InlineData(NotifyCollectionChangedAction.Remove)]
+		[InlineData(NotifyCollectionChangedAction.Replace)]
+		[InlineData(NotifyCollectionChangedAction.Reset)]
+		public async Task CollectionView2HorizontalGridRecalculatesItemWidthAfterCollectionChanges(NotifyCollectionChangedAction change)
+		{
+			SetupBuilderCollectionView2();
+
+			const string shortItem = "A";
+			var items = new ObservableCollection<string> { shortItem, new string('W', 48), "B" };
+			var collectionView = new CollectionView
+			{
+				WidthRequest = 400,
+				HeightRequest = 200,
+				ItemsSource = items,
+				ItemsLayout = new GridItemsLayout(1, ItemsLayoutOrientation.Horizontal),
+				ItemSizingStrategy = ItemSizingStrategy.MeasureAllItems,
+				ItemTemplate = new Controls.DataTemplate(() =>
+				{
+					var label = new Label { LineBreakMode = LineBreakMode.NoWrap };
+					label.SetBinding(Label.TextProperty, ".");
+					return label;
+				})
+			};
+
+			await RunCollectionView2HorizontalGridSizingTest(collectionView, async handler =>
+			{
+				var layout = Assert.IsType<UI.Xaml.Controls.UniformGridLayout>(handler.PlatformView.Layout);
+				await AssertEventually(() => layout.MinItemWidth > 100);
+				var wideWidth = layout.MinItemWidth;
+
+				switch (change)
+				{
+					case NotifyCollectionChangedAction.Remove:
+						items.RemoveAt(1);
+						break;
+					case NotifyCollectionChangedAction.Replace:
+						items[1] = shortItem;
+						break;
+					case NotifyCollectionChangedAction.Reset:
+						items.Clear();
+						items.Add(shortItem);
+						items.Add("B");
+						break;
+				}
+
+				await AssertEventually(() => layout.MinItemWidth > 0 && layout.MinItemWidth < wideWidth - 1);
+			});
+		}
+
+		[Fact]
+		public async Task CollectionView2MeasureFirstItemCachesSizeForVerticalGroupedGrid()
+		{
+			SetupBuilderCollectionView2();
+
+			var collectionView = new CollectionView
+			{
+				WidthRequest = 400,
+				HeightRequest = 300,
+				IsGrouped = true,
+				ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical),
+				ItemSizingStrategy = ItemSizingStrategy.MeasureFirstItem,
+				ItemsSource = new ObservableCollection<ObservableCollection<string>>
+				{
+					new() { "Short", "A much taller item" }
+				}
+			};
+
+			await CreateHandlerAndAddToWindow<CollectionViewHandler2>(collectionView, handler =>
+			{
+				var expectedSize = new global::Windows.Foundation.Size(120, 60);
+				handler.SetCachedFirstItemSize(expectedSize);
+				Assert.Equal(expectedSize, handler.GetCachedFirstItemSize());
+				return Task.CompletedTask;
 			});
 		}
 
@@ -2771,6 +2928,21 @@ namespace Microsoft.Maui.DeviceTests
 		}
 
 		async Task RunLegacyHorizontalGridSizingTest(CollectionView view, Func<CollectionViewHandler, Task> action, bool optIn = true)
+		{
+			const string switchName = FormsGridView.MeasureAllHorizontalGridItemsSwitch;
+			AppContext.TryGetSwitch(switchName, out var previousValue);
+			AppContext.SetSwitch(switchName, optIn);
+			try
+			{
+				await CreateHandlerAndAddToWindow(view, action);
+			}
+			finally
+			{
+				AppContext.SetSwitch(switchName, previousValue);
+			}
+		}
+
+		async Task RunCollectionView2HorizontalGridSizingTest(CollectionView view, Func<CollectionViewHandler2, Task> action, bool optIn = true)
 		{
 			const string switchName = FormsGridView.MeasureAllHorizontalGridItemsSwitch;
 			AppContext.TryGetSwitch(switchName, out var previousValue);

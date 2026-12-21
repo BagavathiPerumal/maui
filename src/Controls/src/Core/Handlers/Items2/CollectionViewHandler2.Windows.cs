@@ -175,9 +175,7 @@ public partial class CollectionViewHandler2 : ReorderableItemsViewHandler2<Reord
 	/// </summary>
 	internal global::Windows.Foundation.Size GetCachedFirstItemSize()
 	{
-		if (VirtualView is CollectionView cv &&
-			cv.ItemSizingStrategy == ItemSizingStrategy.MeasureFirstItem &&
-			cv.ItemsLayout is LinearItemsLayout)
+		if (VirtualView is CollectionView cv && ShouldUseFirstItemSizeCache(cv))
 		{
 			return _firstItemMeasuredSize;
 		}
@@ -189,13 +187,16 @@ public partial class CollectionViewHandler2 : ReorderableItemsViewHandler2<Reord
 	/// </summary>
 	internal void SetCachedFirstItemSize(global::Windows.Foundation.Size size)
 	{
-		if (VirtualView is CollectionView cv &&
-			cv.ItemSizingStrategy == ItemSizingStrategy.MeasureFirstItem &&
-			cv.ItemsLayout is LinearItemsLayout)
+		if (VirtualView is CollectionView cv && ShouldUseFirstItemSizeCache(cv))
 		{
 			_firstItemMeasuredSize = size;
 		}
 	}
+
+	bool ShouldUseFirstItemSizeCache(CollectionView collectionView) =>
+		collectionView.ItemSizingStrategy == ItemSizingStrategy.MeasureFirstItem &&
+		(collectionView.ItemsLayout is not GridItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal } ||
+			PlatformView is not MauiItemsView { MeasuresAllHorizontalGridItems: true });
 
 	/// <summary>
 	/// Invalidates the cached first item size.

@@ -36,8 +36,7 @@ namespace Microsoft.Maui.Controls.Platform
 		(int Column, double ItemWidth, double Offset, double ExpectedOffset)? _horizontalAnchor;
 		DispatcherQueueHandler _applyHorizontalOffsetAdjustment;
 		internal bool UsesMeasuredItemWidth =>
-			MeasuresAllHorizontalGridItems && _orientation == Orientation.Horizontal &&
-			ItemSizingStrategy == ItemSizingStrategy.MeasureAllItems;
+			MeasuresAllHorizontalGridItems && _orientation == Orientation.Horizontal;
 		double _desiredItemWidth;
 		bool _itemWidthUpdatePending;
 		readonly Dictionary<ItemContentControl, double> _pendingItemWidths = new();

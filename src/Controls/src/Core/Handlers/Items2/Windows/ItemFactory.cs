@@ -593,10 +593,9 @@ internal partial class ElementWrapper : ContentControl
 			GetCollectionViewHandler() is not { } handler ||
 			handler.VirtualView is not CollectionView
 			{
-				ItemSizingStrategy: ItemSizingStrategy.MeasureAllItems,
 				ItemsLayout: GridItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal }
 			} ||
-			handler.PlatformView is not MauiItemsView itemsView)
+			handler.PlatformView is not MauiItemsView { MeasuresAllHorizontalGridItems: true } itemsView)
 		{
 			return null;
 		}

@@ -581,6 +581,12 @@ public abstract class ItemsViewHandler2<TItemsView> : ViewHandler<TItemsView, WI
 			return;
 		}
 
+		if ((e.Action is NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Replace or NotifyCollectionChangedAction.Reset) &&
+			PlatformView is MauiItemsView { IsHorizontalLayout: true, MeasuresAllHorizontalGridItems: true } itemsView)
+		{
+			itemsView.ResetItemWidth();
+		}
+
 		UpdateEmptyViewVisibility();
 		(PlatformView as MauiItemsView)?.InvalidateAutomationSetProperties();
 
