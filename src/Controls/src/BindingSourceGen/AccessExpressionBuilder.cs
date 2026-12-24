@@ -1,5 +1,6 @@
 namespace Microsoft.Maui.Controls.BindingSourceGen;
 
+using Microsoft.CodeAnalysis.CSharp;
 using static Microsoft.Maui.Controls.BindingSourceGen.UnsafeAccessorsMethodName;
 
 
@@ -7,7 +8,6 @@ public static class AccessExpressionBuilder
 {
 	/// <summary>
 	/// Extends an expression by accessing the next part of a binding path.
-	/// This is used for getter paths (reading values), not for setter assignments.
 	/// </summary>
 	public static string ExtendExpression(string previousExpression, IPathPart nextPart)
 		=> nextPart switch
@@ -21,20 +21,23 @@ public static class AccessExpressionBuilder
 			_ => throw new NotSupportedException($"Unsupported path part type: {nextPart.GetType()}"),
 		};
 
-	internal static string FormatIndex(object index) =>
+	private static string FormatIndex(object index) =>
 		index switch
 		{
 			EnumIndex enumIndex => enumIndex.FullyQualifiedEnumValue,
-			string stringIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(stringIndex).Text,
-			char charIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(charIndex).Text,
+			string stringIndex => SyntaxFactory.Literal(stringIndex).Text,
+			char charIndex => SyntaxFactory.Literal(charIndex).Text,
 			bool boolIndex => boolIndex ? "true" : "false",
-			int numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
-			uint numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
-			long numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
-			ulong numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
-			float numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
-			double numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
-			decimal numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
+			int numericIndex => SyntaxFactory.Literal(numericIndex).Text,
+			uint numericIndex => SyntaxFactory.Literal(numericIndex).Text,
+			long numericIndex => SyntaxFactory.Literal(numericIndex).Text,
+			ulong numericIndex => SyntaxFactory.Literal(numericIndex).Text,
+			float numericIndex => SyntaxFactory.Literal(numericIndex).Text,
+			double numericIndex when double.IsNaN(numericIndex) => "double.NaN",
+			double.PositiveInfinity => "double.PositiveInfinity",
+			double.NegativeInfinity => "double.NegativeInfinity",
+			double numericIndex => $"{SyntaxFactory.Literal(numericIndex).Text}D",
+			decimal numericIndex => SyntaxFactory.Literal(numericIndex).Text,
 			_ => throw new NotSupportedException($"Unsupported index type: {index.GetType()}"),
 		};
 

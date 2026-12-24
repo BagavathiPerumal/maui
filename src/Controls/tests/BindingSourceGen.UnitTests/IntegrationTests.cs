@@ -10,22 +10,34 @@ public class IntegrationTests
 {
 	[Theory]
 	[InlineData("char", "'a'")]
+	[InlineData("char", "'\\n'")]
 	[InlineData("long", "5L")]
 	[InlineData("bool", "true")]
 	[InlineData("double", "1.5")]
-	public void AuditIndexerWithNonIntOrStringConstantKey(string keyType, string key)
+	[InlineData("double", "1D")]
+	[InlineData("double", "double.NaN")]
+	[InlineData("double", "double.PositiveInfinity")]
+	[InlineData("double", "double.NegativeInfinity")]
+	[InlineData("string", "\"a\\\"b\\\\c\"")]
+	public void GenerateTwoWayBindingWithConstantIndexerKey(string keyType, string key)
 	{
 		var source = $$"""
-        using System.Collections.Generic;
         using Microsoft.Maui.Controls;
+
         var label = new Label();
-        label.SetBinding(Label.TextProperty, static (Dictionary<{{keyType}}, string> d) => d[{{key}}]);
+        label.SetBinding(Label.TextProperty, static (IndexerSource source) => source[{{key}}], mode: BindingMode.TwoWay);
+
+        public class IndexerSource
+        {
+            public string? this[{{keyType}} key] { get => null; set { } }
+            public int this[int key] { get => 0; set { } }
+        }
         """;
 
 		var result = SourceGenHelpers.Run(source);
 
 		AssertExtensions.AssertNoDiagnostics(result);
-		Assert.Contains($"[{key}]", SourceGenHelpers.GetGeneratedBindingSource(result), StringComparison.Ordinal);
+		Assert.Contains("] = value;", SourceGenHelpers.GetGeneratedBindingSource(result), StringComparison.Ordinal);
 	}
 
 	[Fact]
