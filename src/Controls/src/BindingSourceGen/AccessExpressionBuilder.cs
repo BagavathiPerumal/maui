@@ -14,13 +14,28 @@ public static class AccessExpressionBuilder
 		{
 			Cast { TargetType: var targetType } => $"({previousExpression} as {CastTargetName(targetType)})",
 			ConditionalAccess conditionalAccess => ExtendExpression(previousExpression: $"{previousExpression}?", conditionalAccess.Part),
-			IndexAccess { Index: int numericIndex } => $"{previousExpression}[{numericIndex}]",
-			IndexAccess { Index: EnumIndex enumIndex } => $"{previousExpression}[{enumIndex.FullyQualifiedEnumValue}]",
-			IndexAccess { Index: string stringIndex } => $"{previousExpression}[\"{stringIndex}\"]",
+			IndexAccess indexAccess => $"{previousExpression}[{FormatIndex(indexAccess.Index)}]",
 			MemberAccess { Kind: AccessorKind.Field, IsGetterAccessible: false } memberAccess => $"{CreateUnsafeFieldAccessorMethodName(memberAccess.MemberName)}({previousExpression})",
 			MemberAccess { Kind: AccessorKind.Property, IsGetterAccessible: false } memberAccess => $"{CreateUnsafePropertyAccessorGetMethodName(memberAccess.MemberName)}({previousExpression})",
 			MemberAccess memberAccess => $"{previousExpression}.{memberAccess.MemberName}",
 			_ => throw new NotSupportedException($"Unsupported path part type: {nextPart.GetType()}"),
+		};
+
+	internal static string FormatIndex(object index) =>
+		index switch
+		{
+			EnumIndex enumIndex => enumIndex.FullyQualifiedEnumValue,
+			string stringIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(stringIndex).Text,
+			char charIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(charIndex).Text,
+			bool boolIndex => boolIndex ? "true" : "false",
+			int numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
+			uint numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
+			long numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
+			ulong numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
+			float numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
+			double numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
+			decimal numericIndex => Microsoft.CodeAnalysis.CSharp.SyntaxFactory.Literal(numericIndex).Text,
+			_ => throw new NotSupportedException($"Unsupported index type: {index.GetType()}"),
 		};
 
 	private static string CastTargetName(TypeDescription targetType)
