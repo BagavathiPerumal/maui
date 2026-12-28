@@ -597,6 +597,53 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			Assert.Equal(1, stepper.Value);
 		}
 
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public void OneWayValueFollowsItsSourceAfterMaximumChanges(bool isMaximumBoundFirst)
+		{
+			var stepper = new Stepper();
+			if (isMaximumBoundFirst)
+			{
+				stepper.SetBinding(Stepper.MaximumProperty, new Binding("Maximum"));
+			}
+			stepper.SetBinding(Stepper.ValueProperty, new Binding("Value", BindingMode.OneWay));
+			if (!isMaximumBoundFirst)
+			{
+				stepper.SetBinding(Stepper.MaximumProperty, new Binding("Maximum"));
+			}
+
+			stepper.BindingContext = new { Maximum = 500d, Value = 200d };
+			Assert.Equal(200, stepper.Value);
+
+			stepper.BindingContext = new { Maximum = 500d, Value = 300d };
+			Assert.Equal(300, stepper.Value);
+
+			stepper.BindingContext = new { Maximum = 290d, Value = 300d };
+			Assert.Equal(290, stepper.Value);
+
+			stepper.BindingContext = new { Maximum = 500d, Value = 300d };
+			Assert.Equal(300, stepper.Value);
+		}
+
+		[Theory]
+		[InlineData(BindingMode.OneWay, 20)]
+		[InlineData(BindingMode.TwoWay, 21)]
+		public void BoundValueFollowsItsSourceAfterUserInput(BindingMode mode, double expectedSourceValueAfterInput)
+		{
+			var source = new ValueBindingSource(20, 20);
+			var stepper = new Stepper { Maximum = 100, BindingContext = source };
+			stepper.SetBinding(Stepper.ValueProperty, new Binding(nameof(ValueBindingSource.Value), mode: mode));
+
+			Assert.Equal(20, stepper.Value);
+			((IRange)stepper).Value = 21;
+			Assert.Equal(21, stepper.Value);
+			Assert.Equal(expectedSourceValueAfterInput, source.Value);
+
+			source.Value = 80;
+			Assert.Equal(80, stepper.Value);
+		}
+
 		sealed class ValueBindingSource : BindableObject
 		{
 			readonly double _valueWhenDisabled;

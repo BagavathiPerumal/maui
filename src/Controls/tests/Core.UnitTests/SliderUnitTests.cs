@@ -441,6 +441,67 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			Assert.Equal(finalValue, newValue);
 		}
 
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public void OneWayValueFollowsItsSourceAfterMaximumChanges(bool isMaximumBoundFirst)
+		{
+			var slider = new Slider();
+			if (isMaximumBoundFirst)
+			{
+				slider.SetBinding(Slider.MaximumProperty, new Binding("Maximum"));
+			}
+			slider.SetBinding(Slider.ValueProperty, new Binding("Value", BindingMode.OneWay));
+			if (!isMaximumBoundFirst)
+			{
+				slider.SetBinding(Slider.MaximumProperty, new Binding("Maximum"));
+			}
+
+			slider.BindingContext = new { Maximum = 100d, Value = 40d };
+			Assert.Equal(40, slider.Value);
+
+			slider.BindingContext = new { Maximum = 100d, Value = 60d };
+			Assert.Equal(60, slider.Value);
+
+			slider.BindingContext = new { Maximum = 50d, Value = 60d };
+			Assert.Equal(50, slider.Value);
+
+			slider.BindingContext = new { Maximum = 100d, Value = 60d };
+			Assert.Equal(60, slider.Value);
+		}
+
+		[Fact]
+		public void OneWayValueFollowsItsSourceAfterMinimumChanges()
+		{
+			var slider = new Slider { Maximum = 100 };
+			slider.SetBinding(Slider.MinimumProperty, new Binding("Minimum"));
+			slider.SetBinding(Slider.ValueProperty, new Binding("Position", BindingMode.OneWay));
+
+			slider.BindingContext = new { Minimum = 10d, Position = 40d };
+			Assert.Equal(40, slider.Value);
+
+			slider.BindingContext = new { Minimum = 20d, Position = 60d };
+			Assert.Equal(60, slider.Value);
+		}
+
+		[Theory]
+		[InlineData(BindingMode.OneWay, 20)]
+		[InlineData(BindingMode.TwoWay, 21)]
+		public void BoundValueFollowsItsSourceAfterUserInput(BindingMode mode, double expectedSourceValueAfterInput)
+		{
+			var source = new ValueBindingSource(20, 20);
+			var slider = new Slider { Maximum = 100, BindingContext = source };
+			slider.SetBinding(Slider.ValueProperty, new Binding(nameof(ValueBindingSource.Value), mode: mode));
+
+			Assert.Equal(20, slider.Value);
+			((IRange)slider).Value = 21;
+			Assert.Equal(21, slider.Value);
+			Assert.Equal(expectedSourceValueAfterInput, source.Value);
+
+			source.Value = 80;
+			Assert.Equal(80, slider.Value);
+		}
+
 		[Fact]
 		public void TestDragStarted()
 		{

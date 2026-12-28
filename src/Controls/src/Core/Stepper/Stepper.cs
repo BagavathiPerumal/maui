@@ -63,14 +63,17 @@ namespace Microsoft.Maui.Controls
 
 		void RecoerceValue()
 		{
+			// A range change must not give Value priority over its binding or style.
+			var specificity = GetContext(ValueProperty)?.Values.GetSpecificity() ?? SetterSpecificity.DefaultValue;
+			if (specificity == SetterSpecificity.DefaultValue)
+			{
+				specificity = SetterSpecificity.FromHandler;
+			}
+
 			_isRecoercing = true;
 			try
 			{
-				// If the user explicitly set Value, try to restore the requested value within the new range
-				if (_userSetValue)
-					Value = _requestedValue;
-				else
-					Value = Value.Clamp(Minimum, Maximum);
+				SetValue(ValueProperty, _userSetValue ? _requestedValue : Value.Clamp(Minimum, Maximum), specificity);
 			}
 			finally
 			{
@@ -169,6 +172,12 @@ namespace Microsoft.Maui.Controls
 		/// Occurs when the <see cref="Value"/> property changes.
 		/// </summary>
 		public event EventHandler<ValueChangedEventArgs> ValueChanged;
+
+		double IRange.Value
+		{
+			get => Value;
+			set => SetValue(ValueProperty, value, SetterSpecificity.FromHandler);
+		}
 
 		/// <inheritdoc/>
 		public IPlatformElementConfiguration<T, Stepper> On<T>() where T : IConfigPlatform => _platformConfigurationRegistry.Value.On<T>();
