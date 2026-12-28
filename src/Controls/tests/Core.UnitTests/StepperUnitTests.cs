@@ -659,6 +659,52 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			Assert.Equal(5, stepper.Value);
 		}
 
+		[Fact]
+		public void CoercedValueIsPreservedWhenStyleIsRemoved()
+		{
+			var stepper = new Stepper();
+			stepper.Style = new Style(typeof(Stepper))
+			{
+				Setters = { new Setter { Property = Stepper.ValueProperty, Value = 40d } }
+			};
+
+			Assert.Equal(40, stepper.Value);
+			stepper.Minimum = 50;
+			Assert.Equal(50, stepper.Value);
+
+			stepper.Style = null;
+
+			Assert.Equal(50, stepper.Value);
+			stepper.Minimum = 0;
+			Assert.Equal(40, stepper.Value);
+		}
+
+		[Fact]
+		public void RemovingStyleDoesNotOverrideActiveOneWayValueBinding()
+		{
+			var stepper = new Stepper();
+			stepper.Style = new Style(typeof(Stepper))
+			{
+				Setters = { new Setter { Property = Stepper.ValueProperty, Value = 40d } }
+			};
+
+			stepper.Minimum = 50;
+			Assert.Equal(50, stepper.Value);
+
+			var source = new ValueBindingSource(80, 80);
+			stepper.BindingContext = source;
+			stepper.SetBinding(Stepper.ValueProperty, new Binding(nameof(ValueBindingSource.Value), BindingMode.OneWay));
+			Assert.Equal(80, stepper.Value);
+
+			stepper.Style = null;
+
+			Assert.Equal(80, stepper.Value);
+			Assert.Equal(80, source.Value);
+
+			source.Value = 90;
+			Assert.Equal(90, stepper.Value);
+		}
+
 		sealed class ValueBindingSource : BindableObject
 		{
 			readonly double _valueWhenDisabled;

@@ -60,6 +60,31 @@ namespace Microsoft.Maui.Controls
 			slider.ValueChanged?.Invoke(slider, new ValueChangedEventArgs((double)oldValue, (double)newValue));
 		});
 
+		private protected override object CoerceFallbackOnClear(BindableProperty property, object value) =>
+			property == ValueProperty && value is double number
+				? number.Clamp(Minimum, Maximum)
+				: base.CoerceFallbackOnClear(property, value);
+
+		private protected override void OnValueCleared(BindableProperty property, object value)
+		{
+			if (property != ValueProperty)
+			{
+				base.OnValueCleared(property, value);
+				return;
+			}
+
+			var wasRecoercing = _isRecoercing;
+			_isRecoercing = true;
+			try
+			{
+				base.OnValueCleared(property, value);
+			}
+			finally
+			{
+				_isRecoercing = wasRecoercing;
+			}
+		}
+
 		void RecoerceValue()
 		{
 			// A range change must not give Value priority over its binding or style.

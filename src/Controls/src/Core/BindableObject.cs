@@ -137,6 +137,13 @@ namespace Microsoft.Maui.Controls
 			}
 
 			var newValue = bpcontext.Values.GetClearedValue(specificity);
+			var clearedValue = newValue;
+			bool coerceFallback = original.Key == specificity || original.Key == SetterSpecificity.FromHandler;
+			if (coerceFallback)
+			{
+				newValue = CoerceFallbackOnClear(property, clearedValue);
+			}
+
 			var changed = !IsSameValue(property, original.Value, newValue);
 			if (changed)
 			{
@@ -145,13 +152,34 @@ namespace Microsoft.Maui.Controls
 			}
 
 			bpcontext.Values.Remove(specificity);
+			if (coerceFallback && ReferenceEquals(clearedValue, bpcontext.Values.GetValue()))
+			{
+				if (changed)
+				{
+					var latestValue = CoerceFallbackOnClear(property, clearedValue);
+					if (!ReferenceEquals(newValue, latestValue))
+					{
+						newValue = latestValue;
+						changed = !IsSameValue(property, original.Value, newValue);
+					}
+				}
 
-			//there's some side effect implemented in CoerceValue (see IsEnabled) that we need to trigger here
-			if (property.CoerceValue != null)
-				property.CoerceValue(this, newValue);
+				if (!ReferenceEquals(clearedValue, newValue) && !IsSameValue(property, clearedValue, newValue))
+				{
+					bpcontext.Values.SetValue(bpcontext.Values.GetSpecificity(), newValue);
+				}
+			}
+
+			// Some coercion callbacks have side effects even when their result is not stored.
+			OnValueCleared(property, clearedValue);
 
 			OnBindablePropertySet(property, original.Value, newValue, changed, changed);
 		}
+
+		private protected virtual object CoerceFallbackOnClear(BindableProperty property, object value) => value;
+
+		private protected virtual void OnValueCleared(BindableProperty property, object value) =>
+			property.CoerceValue?.Invoke(this, value);
 
 		// BindingContext and VisualStateGroups are compared by reference: VisualStateGroupList has value
 		// equality, but each style application owns its own clone and must be notified when swapped (#16569)

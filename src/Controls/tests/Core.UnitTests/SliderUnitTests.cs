@@ -518,6 +518,52 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 		}
 
 		[Fact]
+		public void CoercedValueIsPreservedWhenStyleIsRemoved()
+		{
+			var slider = new Slider();
+			slider.Style = new Style(typeof(Slider))
+			{
+				Setters = { new Setter { Property = Slider.ValueProperty, Value = 0.6 } }
+			};
+
+			Assert.Equal(0.6, slider.Value);
+			slider.Minimum = 0.7;
+			Assert.Equal(0.7, slider.Value);
+
+			slider.Style = null;
+
+			Assert.Equal(0.7, slider.Value);
+			slider.Minimum = 0;
+			Assert.Equal(0.6, slider.Value);
+		}
+
+		[Fact]
+		public void RemovingStyleDoesNotOverrideActiveOneWayValueBinding()
+		{
+			var slider = new Slider();
+			slider.Style = new Style(typeof(Slider))
+			{
+				Setters = { new Setter { Property = Slider.ValueProperty, Value = 0.6 } }
+			};
+
+			slider.Minimum = 0.7;
+			Assert.Equal(0.7, slider.Value);
+
+			var source = new ValueBindingSource(0.8, 0.8);
+			slider.BindingContext = source;
+			slider.SetBinding(Slider.ValueProperty, new Binding(nameof(ValueBindingSource.Value), BindingMode.OneWay));
+			Assert.Equal(0.8, slider.Value);
+
+			slider.Style = null;
+
+			Assert.Equal(0.8, slider.Value);
+			Assert.Equal(0.8, source.Value);
+
+			source.Value = 0.9;
+			Assert.Equal(0.9, slider.Value);
+		}
+
+		[Fact]
 		public void TestDragStarted()
 		{
 			var slider = new Slider();
