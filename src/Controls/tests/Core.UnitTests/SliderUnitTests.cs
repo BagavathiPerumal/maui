@@ -518,6 +518,49 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 		}
 
 		[Fact]
+		public void NativeInputUpdatesDefaultValueBeforeStyleAndOneWayBinding()
+		{
+			var slider = new Slider();
+			((IRange)slider).Value = 0.6;
+
+			slider.Style = new Style(typeof(Slider))
+			{
+				Setters = { new Setter { Property = Slider.ValueProperty, Value = 0.1 } }
+			};
+
+			Assert.Equal(0.6, slider.Value);
+
+			var source = new ValueBindingSource(0.8, 0.8);
+			slider.BindingContext = source;
+			slider.SetBinding(Slider.ValueProperty, new Binding(nameof(ValueBindingSource.Value), BindingMode.OneWay));
+			Assert.Equal(0.8, slider.Value);
+
+			source.Value = 0.9;
+			Assert.Equal(0.9, slider.Value);
+		}
+
+		[Fact]
+		public void RangeChangeOnUnboundDefaultValueTakesPrecedenceOverLaterStyle()
+		{
+			var slider = new Slider { Minimum = 0.2 };
+			Assert.Equal(0.2, slider.Value);
+
+			slider.Style = new Style(typeof(Slider))
+			{
+				Setters = { new Setter { Property = Slider.ValueProperty, Value = 0.5 } }
+			};
+			Assert.Equal(0.2, slider.Value);
+
+			var source = new ValueBindingSource(0.6, 0.6);
+			slider.BindingContext = source;
+			slider.SetBinding(Slider.ValueProperty, new Binding(nameof(ValueBindingSource.Value), BindingMode.OneWay));
+			Assert.Equal(0.6, slider.Value);
+
+			source.Value = 0.8;
+			Assert.Equal(0.8, slider.Value);
+		}
+
+		[Fact]
 		public void CoercedValueIsPreservedWhenStyleIsRemoved()
 		{
 			var slider = new Slider();
@@ -555,10 +598,20 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			Assert.Equal(0, slider.Value);
 		}
 
-		[Fact]
-		public void ClearingLocalValueDoesNotRestoreClearedValueOnRangeChange()
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void ClearingLocalValueDoesNotRestoreClearedValueOnRangeChange(bool fromNativeInput)
 		{
-			var slider = new Slider { Value = 0.6 };
+			var slider = new Slider();
+			if (fromNativeInput)
+			{
+				((IRange)slider).Value = 0.6;
+			}
+			else
+			{
+				slider.Value = 0.6;
+			}
 
 			slider.ClearValue(Slider.ValueProperty);
 

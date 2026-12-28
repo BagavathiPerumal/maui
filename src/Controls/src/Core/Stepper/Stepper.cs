@@ -100,10 +100,14 @@ namespace Microsoft.Maui.Controls
 		void RecoerceValue()
 		{
 			// A range change must not give Value priority over its binding or style.
-			var specificity = GetContext(ValueProperty)?.Values.GetSpecificity() ?? SetterSpecificity.DefaultValue;
+			var context = GetContext(ValueProperty);
+			var specificity = context?.Values.GetSpecificity() ?? SetterSpecificity.DefaultValue;
 			if (specificity == SetterSpecificity.DefaultValue)
 			{
-				specificity = SetterSpecificity.FromHandler;
+				// Preserve local precedence unless a binding is waiting to supply the value.
+				specificity = context?.Bindings.GetValue() == null
+					? SetterSpecificity.ManualValueSetter
+					: SetterSpecificity.FromHandler;
 			}
 
 			_isRecoercing = true;
@@ -214,9 +218,13 @@ namespace Microsoft.Maui.Controls
 			get => Value;
 			set
 			{
-				var specificity = GetContext(ValueProperty)?.Values.GetSpecificity() == SetterSpecificity.ManualValueSetter
+				var context = GetContext(ValueProperty);
+				var binding = context?.Bindings.GetValue();
+				var specificity = binding == null || context.Values.GetSpecificity() == SetterSpecificity.ManualValueSetter
 					? SetterSpecificity.ManualValueSetter
-					: SetterSpecificity.FromHandler;
+					: binding.GetRealizedMode(ValueProperty) == BindingMode.TwoWay
+						? SetterSpecificity.FromHandler
+						: SetterSpecificity.FromBinding;
 				SetValue(ValueProperty, value, specificity);
 			}
 		}

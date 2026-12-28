@@ -660,6 +660,49 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 		}
 
 		[Fact]
+		public void NativeInputUpdatesDefaultValueBeforeStyleAndOneWayBinding()
+		{
+			var stepper = new Stepper();
+			((IRange)stepper).Value = 5;
+
+			stepper.Style = new Style(typeof(Stepper))
+			{
+				Setters = { new Setter { Property = Stepper.ValueProperty, Value = 1d } }
+			};
+
+			Assert.Equal(5, stepper.Value);
+
+			var source = new ValueBindingSource(8, 8);
+			stepper.BindingContext = source;
+			stepper.SetBinding(Stepper.ValueProperty, new Binding(nameof(ValueBindingSource.Value), BindingMode.OneWay));
+			Assert.Equal(8, stepper.Value);
+
+			source.Value = 9;
+			Assert.Equal(9, stepper.Value);
+		}
+
+		[Fact]
+		public void RangeChangeOnUnboundDefaultValueTakesPrecedenceOverLaterStyle()
+		{
+			var stepper = new Stepper { Minimum = 20 };
+			Assert.Equal(20, stepper.Value);
+
+			stepper.Style = new Style(typeof(Stepper))
+			{
+				Setters = { new Setter { Property = Stepper.ValueProperty, Value = 50d } }
+			};
+			Assert.Equal(20, stepper.Value);
+
+			var source = new ValueBindingSource(60, 60);
+			stepper.BindingContext = source;
+			stepper.SetBinding(Stepper.ValueProperty, new Binding(nameof(ValueBindingSource.Value), BindingMode.OneWay));
+			Assert.Equal(60, stepper.Value);
+
+			source.Value = 80;
+			Assert.Equal(80, stepper.Value);
+		}
+
+		[Fact]
 		public void CoercedValueIsPreservedWhenStyleIsRemoved()
 		{
 			var stepper = new Stepper();
@@ -697,10 +740,20 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			Assert.Equal(0, stepper.Value);
 		}
 
-		[Fact]
-		public void ClearingLocalValueDoesNotRestoreClearedValueOnRangeChange()
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void ClearingLocalValueDoesNotRestoreClearedValueOnRangeChange(bool fromNativeInput)
 		{
-			var stepper = new Stepper { Value = 40 };
+			var stepper = new Stepper();
+			if (fromNativeInput)
+			{
+				((IRange)stepper).Value = 40;
+			}
+			else
+			{
+				stepper.Value = 40;
+			}
 
 			stepper.ClearValue(Stepper.ValueProperty);
 
