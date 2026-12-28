@@ -534,7 +534,37 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 
 			Assert.Equal(0.7, slider.Value);
 			slider.Minimum = 0;
-			Assert.Equal(0.6, slider.Value);
+			Assert.Equal(0, slider.Value);
+		}
+
+		[Fact]
+		public void RemovingStyleDoesNotRestoreClearedValueOnRangeChange()
+		{
+			var slider = new Slider
+			{
+				Style = new Style(typeof(Slider))
+				{
+					Setters = { new Setter { Property = Slider.ValueProperty, Value = 0.6 } }
+				}
+			};
+
+			slider.Style = null;
+
+			Assert.Equal(0, slider.Value);
+			slider.Maximum = 0.8;
+			Assert.Equal(0, slider.Value);
+		}
+
+		[Fact]
+		public void ClearingLocalValueDoesNotRestoreClearedValueOnRangeChange()
+		{
+			var slider = new Slider { Value = 0.6 };
+
+			slider.ClearValue(Slider.ValueProperty);
+
+			Assert.Equal(0, slider.Value);
+			slider.Maximum = 0.8;
+			Assert.Equal(0, slider.Value);
 		}
 
 		[Fact]

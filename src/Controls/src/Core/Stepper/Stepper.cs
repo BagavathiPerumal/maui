@@ -66,6 +66,17 @@ namespace Microsoft.Maui.Controls
 				? Math.Round(number, digits).Clamp(Minimum, Maximum)
 				: base.CoerceFallbackOnClear(property, value);
 
+		private protected override void OnFallbackExposed(BindableProperty property, object value, SetterSpecificity specificity)
+		{
+			if (property != ValueProperty || value is not double number)
+			{
+				return;
+			}
+
+			_userSetValue = !specificity.IsBinding;
+			_requestedValue = number;
+		}
+
 		private protected override void OnValueCleared(BindableProperty property, object value)
 		{
 			if (property != ValueProperty)

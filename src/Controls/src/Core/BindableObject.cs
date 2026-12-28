@@ -152,7 +152,8 @@ namespace Microsoft.Maui.Controls
 			}
 
 			bpcontext.Values.Remove(specificity);
-			if (coerceFallback && ReferenceEquals(clearedValue, bpcontext.Values.GetValue()))
+			bool fallbackExposed = coerceFallback && ReferenceEquals(clearedValue, bpcontext.Values.GetValue());
+			if (fallbackExposed)
 			{
 				if (changed)
 				{
@@ -168,6 +169,8 @@ namespace Microsoft.Maui.Controls
 				{
 					bpcontext.Values.SetValue(bpcontext.Values.GetSpecificity(), newValue);
 				}
+
+				OnFallbackExposed(property, clearedValue, bpcontext.Values.GetSpecificity());
 			}
 
 			// Some coercion callbacks have side effects even when their result is not stored.
@@ -177,6 +180,8 @@ namespace Microsoft.Maui.Controls
 		}
 
 		private protected virtual object CoerceFallbackOnClear(BindableProperty property, object value) => value;
+
+		private protected virtual void OnFallbackExposed(BindableProperty property, object value, SetterSpecificity specificity) { }
 
 		private protected virtual void OnValueCleared(BindableProperty property, object value) =>
 			property.CoerceValue?.Invoke(this, value);

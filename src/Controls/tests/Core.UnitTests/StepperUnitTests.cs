@@ -676,7 +676,37 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 
 			Assert.Equal(50, stepper.Value);
 			stepper.Minimum = 0;
-			Assert.Equal(40, stepper.Value);
+			Assert.Equal(0, stepper.Value);
+		}
+
+		[Fact]
+		public void RemovingStyleDoesNotRestoreClearedValueOnRangeChange()
+		{
+			var stepper = new Stepper
+			{
+				Style = new Style(typeof(Stepper))
+				{
+					Setters = { new Setter { Property = Stepper.ValueProperty, Value = 40d } }
+				}
+			};
+
+			stepper.Style = null;
+
+			Assert.Equal(0, stepper.Value);
+			stepper.Maximum = 80;
+			Assert.Equal(0, stepper.Value);
+		}
+
+		[Fact]
+		public void ClearingLocalValueDoesNotRestoreClearedValueOnRangeChange()
+		{
+			var stepper = new Stepper { Value = 40 };
+
+			stepper.ClearValue(Stepper.ValueProperty);
+
+			Assert.Equal(0, stepper.Value);
+			stepper.Maximum = 80;
+			Assert.Equal(0, stepper.Value);
 		}
 
 		[Fact]
