@@ -644,6 +644,21 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 			Assert.Equal(80, stepper.Value);
 		}
 
+		[Fact]
+		public void NativeInputUpdatesManualValueBeforeStyleApplies()
+		{
+			var stepper = new Stepper { Value = 4 };
+			((IRange)stepper).Value = 5;
+			Assert.Equal(5, stepper.Value);
+
+			stepper.Style = new Style(typeof(Stepper))
+			{
+				Setters = { new Setter { Property = Stepper.ValueProperty, Value = 1d } }
+			};
+
+			Assert.Equal(5, stepper.Value);
+		}
+
 		sealed class ValueBindingSource : BindableObject
 		{
 			readonly double _valueWhenDisabled;

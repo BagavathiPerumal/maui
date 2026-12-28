@@ -503,6 +503,21 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 		}
 
 		[Fact]
+		public void NativeInputUpdatesManualValueBeforeStyleApplies()
+		{
+			var slider = new Slider { Value = 0.4 };
+			((IRange)slider).Value = 0.6;
+			Assert.Equal(0.6, slider.Value);
+
+			slider.Style = new Style(typeof(Slider))
+			{
+				Setters = { new Setter { Property = Slider.ValueProperty, Value = 0.1 } }
+			};
+
+			Assert.Equal(0.6, slider.Value);
+		}
+
+		[Fact]
 		public void TestDragStarted()
 		{
 			var slider = new Slider();

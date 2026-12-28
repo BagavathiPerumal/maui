@@ -176,7 +176,13 @@ namespace Microsoft.Maui.Controls
 		double IRange.Value
 		{
 			get => Value;
-			set => SetValue(ValueProperty, value, SetterSpecificity.FromHandler);
+			set
+			{
+				var specificity = GetContext(ValueProperty)?.Values.GetSpecificity() == SetterSpecificity.ManualValueSetter
+					? SetterSpecificity.ManualValueSetter
+					: SetterSpecificity.FromHandler;
+				SetValue(ValueProperty, value, specificity);
+			}
 		}
 
 		/// <inheritdoc/>
