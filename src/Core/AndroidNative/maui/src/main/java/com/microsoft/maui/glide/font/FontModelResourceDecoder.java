@@ -3,6 +3,7 @@ package com.microsoft.maui.glide.font;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 
 import androidx.annotation.NonNull;
@@ -47,15 +48,19 @@ public class FontModelResourceDecoder implements ResourceDecoder<FontModel, Bitm
             paint.setTypeface(tf);
         }
 
-        int paintWidth = (int)(paint.measureText(model.getGlyph()) + .5f);
-        float baseline = (int)(-paint.ascent() + .5f);
-        int paintHeight = (int)(baseline + paint.descent() + .5f);
+        String glyph = model.getGlyph();
+        Rect bounds = new Rect();
+        paint.getTextBounds(glyph, 0, glyph.length(), bounds);
 
+        // Keep the font's intrinsic image size unless the visible glyph needs more room.
+        int paintWidth = Math.max(Math.round(paint.measureText(glyph)), bounds.width());
+        int paintHeight = Math.max(Math.round(-paint.ascent()) + Math.round(paint.descent()), bounds.height());
 
-        Bitmap bmp = bitmapPool.get(paintWidth, paintHeight, Bitmap.Config.ARGB_8888);
+        Bitmap bmp = bitmapPool.get(Math.max(1, paintWidth), Math.max(1, paintHeight), Bitmap.Config.ARGB_8888);
 
         Canvas canvas = new Canvas(bmp);
-        canvas.drawText(model.getGlyph(), 0, baseline, paint);
+        canvas.drawText(glyph, (paintWidth - bounds.width()) / 2 - bounds.left,
+            (paintHeight - bounds.height()) / 2 - bounds.top, paint);
 
         if (logger.isVerboseLoggable) logger.v(model.toString());
 
