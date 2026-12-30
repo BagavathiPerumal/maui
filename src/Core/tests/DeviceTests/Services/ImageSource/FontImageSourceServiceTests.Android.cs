@@ -56,6 +56,47 @@ namespace Microsoft.Maui.DeviceTests
 			await bitmap.AssertContainsColor(expectedColor.ToPlatform()).ConfigureAwait(false);
 		}
 
+		[Fact]
+		public async Task GetDrawableAsyncCentersVisibleGlyph()
+		{
+			using var app = MauiApp.CreateBuilder()
+				.ConfigureFonts(fonts => fonts.AddFont("dokdo_regular.ttf", "Dokdo"))
+				.ConfigureImageSources()
+				.Build();
+			var service = app.Services.GetRequiredService<IImageSourceServiceProvider>()
+				.GetRequiredImageSourceService<FontImageSourceStub>();
+			var source = new FontImageSourceStub
+			{
+				Glyph = ".",
+				Font = Font.OfSize("Dokdo", 48),
+				Color = Colors.White,
+			};
+
+			using var result = await service.GetDrawableAsync(source, MauiProgram.DefaultContext);
+			var bitmap = Assert.IsType<BitmapDrawable>(result.Value.UnwrapDrawable()).Bitmap;
+			var top = bitmap.Height;
+			var bottom = -1;
+
+			for (var y = 0; y < bitmap.Height; y++)
+			{
+				for (var x = 0; x < bitmap.Width; x++)
+				{
+					if (bitmap.GetPixel(x, y) >>> 24 >= 128)
+					{
+						top = Math.Min(top, y);
+						bottom = y;
+						break;
+					}
+				}
+			}
+
+			Assert.True(bottom > top, "The glyph should span multiple pixel rows.");
+			var verticalOffset = (top + bottom - (bitmap.Height - 1)) / 2.0;
+			Assert.True(Math.Abs(verticalOffset) <= 1,
+				$"Expected the glyph to be vertically centered within one pixel, but the offset was {verticalOffset} px " +
+				$"(glyph rows {top} to {bottom}, bitmap height {bitmap.Height}).");
+		}
+
 		[Theory]
 		[InlineData("25d0", "\u25d0")]
 		[InlineData("25d025d1", "\u25d0\u25d1")]
