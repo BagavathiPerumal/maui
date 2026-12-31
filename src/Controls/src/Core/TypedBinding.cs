@@ -157,8 +157,21 @@ namespace Microsoft.Maui.Controls.Internals
 			{
 				if (handlers[i] is null)
 					continue;
-				_handlers[i] = new PropertyChangedProxy(handlers[i].Item1, handlers[i].Item2, this);
+				_handlers[i] = new PropertyChangedProxy(handlers[i], this);
 			}
+		}
+
+		/// <summary>Creates a generated binding handler that listens for two property names on the same source.</summary>
+		public static Tuple<Func<TSource, object>, string> CreatePropertyChangedHandler(
+			Func<TSource, object> partGetter, string propertyName, string alternatePropertyName)
+			=> propertyName == alternatePropertyName
+				? new Tuple<Func<TSource, object>, string>(partGetter, propertyName)
+				: new AlternatePropertyChangedHandler(partGetter, propertyName, alternatePropertyName);
+
+		sealed class AlternatePropertyChangedHandler(Func<TSource, object> partGetter, string propertyName, string alternatePropertyName)
+			: Tuple<Func<TSource, object>, string>(partGetter, propertyName)
+		{
+			public string AlternatePropertyName { get; } = alternatePropertyName;
 		}
 
 		readonly WeakReference<object> _weakSource = new WeakReference<object>(null);
@@ -277,9 +290,7 @@ namespace Microsoft.Maui.Controls.Internals
 			{
 				for (var i = 0; i < _handlers.Length; i++)
 				{
-					if (_handlers[i] == null)
-						continue;
-					handlers[i] = new Tuple<Func<TSource, object>, string>(_handlers[i].PartGetter, _handlers[i].PropertyName);
+					handlers[i] = _handlers[i]?.Handler;
 				}
 			}
 			return new TypedBinding<TSource, TProperty>(_getter, _setter, handlers)
@@ -681,10 +692,11 @@ namespace Microsoft.Maui.Controls.Internals
 
 		class PropertyChangedProxy
 		{
-			public Func<TSource, object> PartGetter { get; }
-			public string PropertyName { get; }
+			public Tuple<Func<TSource, object>, string> Handler { get; }
+			public Func<TSource, object> PartGetter => Handler.Item1;
 			public BindingExpression.WeakPropertyChangedProxy Listener { get; }
 			readonly BindingBase _binding;
+			readonly string _alternatePropertyName;
 			PropertyChangedEventHandler handler;
 
 			~PropertyChangedProxy() => Listener?.Unsubscribe();
@@ -699,10 +711,10 @@ namespace Microsoft.Maui.Controls.Internals
 					Listener.Subscribe(part, handler, target, property);
 			}
 
-			public PropertyChangedProxy(Func<TSource, object> partGetter, string propertyName, BindingBase binding)
+			public PropertyChangedProxy(Tuple<Func<TSource, object>, string> bindingHandler, BindingBase binding)
 			{
-				PartGetter = partGetter;
-				PropertyName = propertyName;
+				Handler = bindingHandler;
+				_alternatePropertyName = (bindingHandler as AlternatePropertyChangedHandler)?.AlternatePropertyName;
 				_binding = binding;
 				Listener = new BindingExpression.WeakPropertyChangedProxy();
 				//avoid GC collection, keep a ref to the OnPropertyChanged handler
@@ -715,8 +727,12 @@ namespace Microsoft.Maui.Controls.Internals
 
 			void OnPropertyChanged(object sender, PropertyChangedEventArgs e)
 			{
-				if (!string.IsNullOrEmpty(e.PropertyName) && string.CompareOrdinal(e.PropertyName, PropertyName) != 0)
+				if (!string.IsNullOrEmpty(e.PropertyName) &&
+					string.CompareOrdinal(e.PropertyName, Handler.Item2) != 0 &&
+					string.CompareOrdinal(e.PropertyName, _alternatePropertyName) != 0)
+				{
 					return;
+				}
 
 				if (Listener.IsGrouped)
 				{

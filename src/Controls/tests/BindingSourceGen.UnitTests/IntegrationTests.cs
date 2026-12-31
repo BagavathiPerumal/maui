@@ -69,13 +69,27 @@ public class IntegrationTests
 			{
 				string _value = "initial";
 				public event PropertyChangedEventHandler? PropertyChanged;
+				public int GetterCount { get; private set; }
 				[IndexerName("Lookup")]
-				public string this[Key key] => _value;
+				public string this[Key key]
+				{
+					get
+					{
+						GetterCount++;
+						return _value;
+					}
+				}
 				public void Update(Key key, string value, bool useNumericNotification = false)
 				{
 					_value = value;
 					var propertyName = useNumericNotification ? $"Lookup[{(int)key}]" : $"Lookup[{key}]";
 					PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+				}
+				public int NotifyAll(string? propertyName)
+				{
+					int before = GetterCount;
+					PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+					return GetterCount - before;
 				}
 			}
 			public static class Scenario
@@ -88,14 +102,22 @@ public class IntegrationTests
 					source.Update({{keyExpression}}, "updated");
 					var afterFormatted = generated.Text;
 					source.Update({{keyExpression}}, "updated by numeric notification", useNumericNotification: true);
-					return [afterFormatted, generated.Text];
+					var afterNumeric = generated.Text;
+					var nullNotificationCount = source.NotifyAll(null);
+					var emptyNotificationCount = source.NotifyAll("");
+					return [
+						afterFormatted,
+						afterNumeric,
+						nullNotificationCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+						emptyNotificationCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+					];
 				}
 
 				public static void Main() { }
 			}
 			""");
 
-		Assert.Equal(new string?[] { "updated", "updated by numeric notification" }, values);
+		Assert.Equal(new string?[] { "updated", "updated by numeric notification", "2", "2" }, values);
 	}
 
 	static string?[] RunScenario(string source)

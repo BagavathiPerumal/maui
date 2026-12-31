@@ -171,15 +171,6 @@ public static class BindingCodeWriter
 			AppendLine('}');
 			AppendBlankLine();
 
-			bool hasRuntimeEnumNames = binding.Path.Any(part =>
-				UnwrapConditionalAccess(part) is IndexAccess { Index: EnumIndex { FullyQualifiedEnumValue: not null } });
-			if (hasRuntimeEnumNames)
-			{
-				AppendLine($"var handlers = new global::System.Collections.Generic.List<{GetHandlerType(binding)}>();");
-				AppendHandlers(binding, useList: true);
-				AppendBlankLine();
-			}
-
 			// Create instance of TypedBinding
 			AppendLines($$"""
 				var binding = new global::Microsoft.Maui.Controls.Internals.TypedBinding<{{binding.SourceType}}, {{binding.PropertyType}}>(
@@ -189,14 +180,7 @@ public static class BindingCodeWriter
 			Indent();
 			Append("handlers: ");
 
-			if (hasRuntimeEnumNames)
-			{
-				Append("handlers.ToArray()");
-			}
-			else
-			{
-				AppendHandlersArray(binding);
-			}
+			AppendHandlersArray(binding);
 			Append(")");
 			Unindent();
 
@@ -354,31 +338,17 @@ public static class BindingCodeWriter
 			AppendLine("};");
 		}
 
-		private static string GetHandlerType(BindingInvocationDescription binding) =>
-			$"global::System.Tuple<global::System.Func<{binding.SourceType}, object?>, string>";
-
-		private static IPathPart UnwrapConditionalAccess(IPathPart part) =>
-			part is ConditionalAccess conditional ? conditional.Part : part;
-
 		private void AppendHandlersArray(BindingInvocationDescription binding)
 		{
-			AppendLine($"new {GetHandlerType(binding)}[]");
+			AppendLine($"new global::System.Tuple<global::System.Func<{binding.SourceType}, object?>, string>[]");
 			AppendLine('{');
 			Indent();
-			AppendHandlers(binding, useList: false);
-			Unindent();
-			Append('}');
-		}
-
-		private void AppendHandlers(BindingInvocationDescription binding, bool useList)
-		{
 			string nextExpression = "source";
 			bool forceConditonalAccessToNextPart = false;
-			int enumNameIndex = 0;
 			foreach (var part in binding.Path)
 			{
 				var previousExpression = nextExpression;
-				var innerPart = UnwrapConditionalAccess(part);
+				var innerPart = part is ConditionalAccess conditional ? conditional.Part : part;
 				string? propertyNameExpression = part.PropertyName is string propertyName
 					? SyntaxFactory.Literal(propertyName).Text
 					: null;
@@ -386,35 +356,33 @@ public static class BindingCodeWriter
 				// Make binding react for PropertyChanged events on indexer itself
 				if (innerPart is IndexAccess indexAccess)
 				{
-					AppendHandler(previousExpression, SyntaxFactory.Literal(indexAccess.DefaultMemberName).Text);
+					AppendLine($"new(static source => {previousExpression}, {SyntaxFactory.Literal(indexAccess.DefaultMemberName).Text}),");
 
 					if (indexAccess.Index is EnumIndex enumIndex)
 					{
 						var numericName = SyntaxFactory.Literal($"{indexAccess.DefaultMemberName}[{enumIndex.ConstantValue}]").Text;
+						string? alternateName = null;
 						if (enumIndex.FullyQualifiedEnumValue is string enumValue)
 						{
-							var nameVariable = $"enumIndexerName{enumNameIndex++}";
 							var namePrefix = SyntaxFactory.Literal($"{indexAccess.DefaultMemberName}[").Text;
-							AppendHandler(previousExpression, numericName);
-							AppendLine($"var {nameVariable} = {namePrefix} + ({enumValue}).ToString() + \"]\";");
-							AppendLine($"if ({nameVariable} != {numericName})");
-							AppendLine('{');
-							Indent();
-							AppendHandler(previousExpression, nameVariable);
-							Unindent();
-							AppendLine('}');
-							propertyNameExpression = null;
+							alternateName = $"{namePrefix} + ({enumValue}).ToString() + \"]\"";
 						}
 						else if (enumIndex.NotificationName is not null)
 						{
-							AppendHandler(previousExpression, numericName);
+							alternateName = propertyNameExpression;
+						}
+
+						if (alternateName is not null)
+						{
+							AppendLine($"global::Microsoft.Maui.Controls.Internals.TypedBinding<{binding.SourceType}, {binding.PropertyType}>.CreatePropertyChangedHandler(static source => {previousExpression}, {numericName}, {alternateName}),");
+							propertyNameExpression = null;
 						}
 					}
 				}
 
 				if (propertyNameExpression is not null)
 				{
-					AppendHandler(previousExpression, propertyNameExpression);
+					AppendLine($"new(static source => {previousExpression}, {propertyNameExpression}),");
 				}
 
 				// The original getter can use inaccessible enum keys, but generated code cannot walk through them.
@@ -425,11 +393,8 @@ public static class BindingCodeWriter
 				forceConditonalAccessToNextPart = part is Cast;
 			}
 
-			void AppendHandler(string receiver, string nameExpression)
-			{
-				var handler = $"new(static source => {receiver}, {nameExpression})";
-				AppendLine(useList ? $"handlers.Add({handler});" : $"{handler},");
-			}
+			Unindent();
+			Append('}');
 
 			static IPathPart MaybeWrapInConditionalAccess(IPathPart part, bool forceConditonalAccess)
 			{
