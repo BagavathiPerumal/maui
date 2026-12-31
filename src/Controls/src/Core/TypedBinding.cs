@@ -155,9 +155,12 @@ namespace Microsoft.Maui.Controls.Internals
 			_handlers = new PropertyChangedProxy[handlers.Length];
 			for (var i = 0; i < handlers.Length; i++)
 			{
-				if (handlers[i] is null)
-					continue;
-				_handlers[i] = new PropertyChangedProxy(handlers[i], this);
+				_handlers[i] = handlers[i] switch
+				{
+					null => null,
+					AlternatePropertyChangedHandler alternate => new AlternatePropertyChangedProxy(alternate, this),
+					var handler => new PropertyChangedProxy(handler.Item1, handler.Item2, this),
+				};
 			}
 		}
 
@@ -290,7 +293,7 @@ namespace Microsoft.Maui.Controls.Internals
 			{
 				for (var i = 0; i < _handlers.Length; i++)
 				{
-					handlers[i] = _handlers[i]?.Handler;
+					handlers[i] = _handlers[i]?.CreateHandler();
 				}
 			}
 			return new TypedBinding<TSource, TProperty>(_getter, _setter, handlers)
@@ -692,11 +695,10 @@ namespace Microsoft.Maui.Controls.Internals
 
 		class PropertyChangedProxy
 		{
-			public Tuple<Func<TSource, object>, string> Handler { get; }
-			public Func<TSource, object> PartGetter => Handler.Item1;
+			public Func<TSource, object> PartGetter { get; }
 			public BindingExpression.WeakPropertyChangedProxy Listener { get; }
 			readonly BindingBase _binding;
-			readonly string _alternatePropertyName;
+			readonly string _propertyName;
 			PropertyChangedEventHandler handler;
 
 			~PropertyChangedProxy() => Listener?.Unsubscribe();
@@ -711,10 +713,10 @@ namespace Microsoft.Maui.Controls.Internals
 					Listener.Subscribe(part, handler, target, property);
 			}
 
-			public PropertyChangedProxy(Tuple<Func<TSource, object>, string> bindingHandler, BindingBase binding)
+			public PropertyChangedProxy(Func<TSource, object> partGetter, string propertyName, BindingBase binding)
 			{
-				Handler = bindingHandler;
-				_alternatePropertyName = (bindingHandler as AlternatePropertyChangedHandler)?.AlternatePropertyName;
+				PartGetter = partGetter;
+				_propertyName = propertyName;
 				_binding = binding;
 				Listener = new BindingExpression.WeakPropertyChangedProxy();
 				//avoid GC collection, keep a ref to the OnPropertyChanged handler
@@ -725,11 +727,17 @@ namespace Microsoft.Maui.Controls.Internals
 
 			readonly Action _applyAction;
 
+			public Tuple<Func<TSource, object>, string> CreateHandler() =>
+				this is AlternatePropertyChangedProxy alternate
+					? alternate.Handler
+					: new Tuple<Func<TSource, object>, string>(PartGetter, _propertyName);
+
 			void OnPropertyChanged(object sender, PropertyChangedEventArgs e)
 			{
 				if (!string.IsNullOrEmpty(e.PropertyName) &&
-					string.CompareOrdinal(e.PropertyName, Handler.Item2) != 0 &&
-					string.CompareOrdinal(e.PropertyName, _alternatePropertyName) != 0)
+					string.CompareOrdinal(e.PropertyName, _propertyName) != 0 &&
+					(this is not AlternatePropertyChangedProxy alternate ||
+						string.CompareOrdinal(e.PropertyName, alternate.Handler.AlternatePropertyName) != 0))
 				{
 					return;
 				}
@@ -746,6 +754,12 @@ namespace Microsoft.Maui.Controls.Internals
 				IDispatcher dispatcher = (sender as BindableObject)?.Dispatcher;
 				dispatcher.DispatchIfRequired(_applyAction);
 			}
+		}
+
+		sealed class AlternatePropertyChangedProxy(AlternatePropertyChangedHandler handler, BindingBase binding)
+			: PropertyChangedProxy(handler.Item1, handler.Item2, binding)
+		{
+			public AlternatePropertyChangedHandler Handler { get; } = handler;
 		}
 
 		object Subscribe(TSource sourceObject, object owner, BindableObject target, BindableProperty property)
