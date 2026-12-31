@@ -168,9 +168,17 @@ public static class BindingCodeWriter
 
 			Unindent();
 			Unindent();
-
 			AppendLine('}');
 			AppendBlankLine();
+
+			bool hasRuntimeEnumNames = binding.Path.Any(part =>
+				UnwrapConditionalAccess(part) is IndexAccess { Index: EnumIndex { FullyQualifiedEnumValue: not null } });
+			if (hasRuntimeEnumNames)
+			{
+				AppendLine($"var handlers = new global::System.Collections.Generic.List<{GetHandlerType(binding)}>();");
+				AppendHandlers(binding, useList: true);
+				AppendBlankLine();
+			}
 
 			// Create instance of TypedBinding
 			AppendLines($$"""
@@ -181,7 +189,14 @@ public static class BindingCodeWriter
 			Indent();
 			Append("handlers: ");
 
-			AppendHandlersArray(binding);
+			if (hasRuntimeEnumNames)
+			{
+				Append("handlers.ToArray()");
+			}
+			else
+			{
+				AppendHandlersArray(binding);
+			}
 			Append(")");
 			Unindent();
 
@@ -339,36 +354,67 @@ public static class BindingCodeWriter
 			AppendLine("};");
 		}
 
+		private static string GetHandlerType(BindingInvocationDescription binding) =>
+			$"global::System.Tuple<global::System.Func<{binding.SourceType}, object?>, string>";
+
+		private static IPathPart UnwrapConditionalAccess(IPathPart part) =>
+			part is ConditionalAccess conditional ? conditional.Part : part;
+
 		private void AppendHandlersArray(BindingInvocationDescription binding)
 		{
-			AppendLine($"new global::System.Tuple<global::System.Func<{binding.SourceType}, object?>, string>[]");
+			AppendLine($"new {GetHandlerType(binding)}[]");
 			AppendLine('{');
-
 			Indent();
+			AppendHandlers(binding, useList: false);
+			Unindent();
+			Append('}');
+		}
 
+		private void AppendHandlers(BindingInvocationDescription binding, bool useList)
+		{
 			string nextExpression = "source";
 			bool forceConditonalAccessToNextPart = false;
+			int enumNameIndex = 0;
 			foreach (var part in binding.Path)
 			{
 				var previousExpression = nextExpression;
-				var innerPart = part is ConditionalAccess conditional ? conditional.Part : part;
+				var innerPart = UnwrapConditionalAccess(part);
+				string? propertyNameExpression = part.PropertyName is string propertyName
+					? SyntaxFactory.Literal(propertyName).Text
+					: null;
 
 				// Make binding react for PropertyChanged events on indexer itself
 				if (innerPart is IndexAccess indexAccess)
 				{
-					AppendLine($"new(static source => {previousExpression}, \"{indexAccess.DefaultMemberName}\"),");
+					AppendHandler(previousExpression, SyntaxFactory.Literal(indexAccess.DefaultMemberName).Text);
 
-					if (indexAccess.Index is EnumIndex { NotificationName: not null } enumIndex)
+					if (indexAccess.Index is EnumIndex enumIndex)
 					{
-						var numericPropertyName = $"{indexAccess.DefaultMemberName}[{enumIndex.ConstantValue}]";
-						AppendLine($"new(static source => {previousExpression}, {SyntaxFactory.Literal(numericPropertyName).Text}),");
+						var numericName = SyntaxFactory.Literal($"{indexAccess.DefaultMemberName}[{enumIndex.ConstantValue}]").Text;
+						if (enumIndex.FullyQualifiedEnumValue is string enumValue)
+						{
+							var nameVariable = $"enumIndexerName{enumNameIndex++}";
+							var namePrefix = SyntaxFactory.Literal($"{indexAccess.DefaultMemberName}[").Text;
+							AppendHandler(previousExpression, numericName);
+							AppendLine($"var {nameVariable} = {namePrefix} + ({enumValue}).ToString() + \"]\";");
+							AppendLine($"if ({nameVariable} != {numericName})");
+							AppendLine('{');
+							Indent();
+							AppendHandler(previousExpression, nameVariable);
+							Unindent();
+							AppendLine('}');
+							propertyNameExpression = null;
+						}
+						else if (enumIndex.NotificationName is not null)
+						{
+							AppendHandler(previousExpression, numericName);
+						}
 					}
 				}
 
-				// Some parts don't have a property name, so we can't generate a handler for them (for example casts)
-				if (part.PropertyName is string propertyName)
+				if (propertyNameExpression is not null)
 				{
-					AppendLine($"new(static source => {previousExpression}, {SyntaxFactory.Literal(propertyName).Text}),");
+					AppendHandler(previousExpression, propertyNameExpression);
 				}
 
 				// The original getter can use inaccessible enum keys, but generated code cannot walk through them.
@@ -378,9 +424,12 @@ public static class BindingCodeWriter
 				nextExpression = AccessExpressionBuilder.ExtendExpression(previousExpression, MaybeWrapInConditionalAccess(part, forceConditonalAccessToNextPart));
 				forceConditonalAccessToNextPart = part is Cast;
 			}
-			Unindent();
 
-			Append('}');
+			void AppendHandler(string receiver, string nameExpression)
+			{
+				var handler = $"new(static source => {receiver}, {nameExpression})";
+				AppendLine(useList ? $"handlers.Add({handler});" : $"{handler},");
+			}
 
 			static IPathPart MaybeWrapInConditionalAccess(IPathPart part, bool forceConditonalAccess)
 			{

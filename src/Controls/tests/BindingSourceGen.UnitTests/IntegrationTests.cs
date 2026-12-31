@@ -53,6 +53,51 @@ public class IntegrationTests
 		Assert.Equal(new string?[] { "updated", "updated", "updated by numeric notification" }, values);
 	}
 
+	[Theory]
+	[InlineData("public enum Key { Other = 9, Alternate = 9 }", "Key.Other")]
+	[InlineData("public enum Key { Other = 9, Alternate = 9 }", "Key.Alternate")]
+	[InlineData("[System.Flags] public enum Key { One = 1, Two = 2 }", "Key.One | Key.Two")]
+	public void EnumIndexerNotificationMatchesRuntimeFormatting(string enumDeclaration, string keyExpression)
+	{
+		var values = RunScenario($$"""
+			#nullable enable
+			using System.ComponentModel;
+			using System.Runtime.CompilerServices;
+			using Microsoft.Maui.Controls;
+			{{enumDeclaration}}
+			public class Node : INotifyPropertyChanged
+			{
+				string _value = "initial";
+				public event PropertyChangedEventHandler? PropertyChanged;
+				[IndexerName("Lookup")]
+				public string this[Key key] => _value;
+				public void Update(Key key, string value, bool useNumericNotification = false)
+				{
+					_value = value;
+					var propertyName = useNumericNotification ? $"Lookup[{(int)key}]" : $"Lookup[{key}]";
+					PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+				}
+			}
+			public static class Scenario
+			{
+				public static string?[] Run()
+				{
+					var source = new Node();
+					var generated = new Label { BindingContext = source };
+					generated.SetBinding(Label.TextProperty, static (Node n) => n[{{keyExpression}}]);
+					source.Update({{keyExpression}}, "updated");
+					var afterFormatted = generated.Text;
+					source.Update({{keyExpression}}, "updated by numeric notification", useNumericNotification: true);
+					return [afterFormatted, generated.Text];
+				}
+
+				public static void Main() { }
+			}
+			""");
+
+		Assert.Equal(new string?[] { "updated", "updated by numeric notification" }, values);
+	}
+
 	static string?[] RunScenario(string source)
 	{
 		var result = SourceGenHelpers.Run(source);
@@ -63,21 +108,23 @@ public class IntegrationTests
 		Assert.True(emitResult.Success, string.Join(Environment.NewLine, emitResult.Diagnostics));
 
 		assemblyStream.Position = 0;
-		var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyStream);
-		var scenario = assembly.GetType("Scenario");
-		Assert.NotNull(scenario);
-		var run = scenario.GetMethod("Run");
-		Assert.NotNull(run);
-
+		var loadContext = new AssemblyLoadContext(name: null, isCollectible: true);
 		var previousProvider = DispatcherProvider.Current;
-		DispatcherProvider.SetCurrent(new InlineDispatcherProvider());
 		try
 		{
+			var assembly = loadContext.LoadFromStream(assemblyStream);
+			var scenario = assembly.GetType("Scenario");
+			Assert.NotNull(scenario);
+			var run = scenario.GetMethod("Run");
+			Assert.NotNull(run);
+
+			DispatcherProvider.SetCurrent(new InlineDispatcherProvider());
 			return Assert.IsType<string?[]>(run.Invoke(null, null));
 		}
 		finally
 		{
 			DispatcherProvider.SetCurrent(previousProvider);
+			loadContext.Unload();
 		}
 	}
 
