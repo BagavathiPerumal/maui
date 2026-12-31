@@ -647,16 +647,18 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
 		}
 
 		[Fact]
-		public void SatisfiesConstraint_IntAcceptsAsciiMinusAcrossCultures()
+		public void SatisfiesConstraint_IntAndLongAcceptAsciiMinusAcrossCultures()
 		{
 			var previousCulture = CultureInfo.CurrentCulture;
 			try
 			{
 				CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 				Assert.True(RouteTemplate.SatisfiesConstraint("int", "-7"));
+				Assert.True(RouteTemplate.SatisfiesConstraint("long", "-7"));
 
 				CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fa-IR");
 				Assert.True(RouteTemplate.SatisfiesConstraint("int", "-7"));
+				Assert.True(RouteTemplate.SatisfiesConstraint("long", "-7"));
 			}
 			finally
 			{

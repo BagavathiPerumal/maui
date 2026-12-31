@@ -334,7 +334,8 @@ namespace Microsoft.Maui.Controls
 					return int.TryParse(value, System.Globalization.NumberStyles.Integer,
 						System.Globalization.CultureInfo.InvariantCulture, out _);
 				case "long":
-					return long.TryParse(value, out _);
+					return long.TryParse(value, System.Globalization.NumberStyles.Integer,
+						System.Globalization.CultureInfo.InvariantCulture, out _);
 				case "double":
 					return double.TryParse(value, System.Globalization.NumberStyles.Any,
 						System.Globalization.CultureInfo.InvariantCulture, out _);
