@@ -1,13 +1,110 @@
 using System.Text;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
 using Microsoft.Maui.Controls.BindingSourceGen;
+using Microsoft.Maui.Dispatching;
 using Xunit;
 
 namespace BindingSourceGen.UnitTests;
 
 public class IntegrationTests
 {
+	[Fact]
+	public void AuditEnumIndexerNotificationMatchesReflectionBinding()
+	{
+		var values = RunScenario("""
+			#nullable enable
+			using System.ComponentModel;
+			using Microsoft.Maui.Controls;
+			public enum Key { Child, Other }
+			public class Node : INotifyPropertyChanged
+			{
+				string _value = "initial";
+				public event PropertyChangedEventHandler? PropertyChanged;
+				public string this[Key key] => _value;
+				public void Update(Key key, string value, bool useNumericNotification = false)
+				{
+					_value = value;
+					var propertyName = useNumericNotification ? $"Item[{(int)key}]" : $"Item[{key}]";
+					PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+				}
+			}
+			public static class Scenario
+			{
+				public static string?[] Run()
+				{
+					var source = new Node();
+					var generated = new Label { BindingContext = source };
+					generated.SetBinding(Label.TextProperty, static (Node n) => n[Key.Child]);
+					var reflection = new Label { BindingContext = source };
+					reflection.SetBinding(Label.TextProperty, new Binding("[Child]"));
+					source.Update(Key.Child, "updated");
+					var reflectionAfterNamed = reflection.Text;
+					var generatedAfterNamed = generated.Text;
+					source.Update(Key.Child, "updated by numeric notification", useNumericNotification: true);
+					return [reflectionAfterNamed, generatedAfterNamed, generated.Text];
+				}
+
+				public static void Main() { }
+			}
+			""");
+
+		Assert.Equal(new string?[] { "updated", "updated", "updated by numeric notification" }, values);
+	}
+
+	static string?[] RunScenario(string source)
+	{
+		var result = SourceGenHelpers.Run(source);
+		AssertExtensions.AssertNoDiagnostics(result);
+
+		using var assemblyStream = new MemoryStream();
+		var emitResult = result.GeneratedCompilation.Emit(assemblyStream);
+		Assert.True(emitResult.Success, string.Join(Environment.NewLine, emitResult.Diagnostics));
+
+		assemblyStream.Position = 0;
+		var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyStream);
+		var scenario = assembly.GetType("Scenario");
+		Assert.NotNull(scenario);
+		var run = scenario.GetMethod("Run");
+		Assert.NotNull(run);
+
+		var previousProvider = DispatcherProvider.Current;
+		DispatcherProvider.SetCurrent(new InlineDispatcherProvider());
+		try
+		{
+			return Assert.IsType<string?[]>(run.Invoke(null, null));
+		}
+		finally
+		{
+			DispatcherProvider.SetCurrent(previousProvider);
+		}
+	}
+
+	sealed class InlineDispatcherProvider : IDispatcherProvider
+	{
+		readonly IDispatcher _dispatcher = new InlineDispatcher();
+
+		public IDispatcher? GetForCurrentThread() => _dispatcher;
+	}
+
+	sealed class InlineDispatcher : IDispatcher
+	{
+		public bool IsDispatchRequired => false;
+
+		public bool Dispatch(Action action)
+		{
+			action();
+			return true;
+		}
+
+		public bool DispatchDelayed(TimeSpan delay, Action action) =>
+			throw new NotSupportedException();
+
+		public IDispatcherTimer CreateTimer() =>
+			throw new NotSupportedException();
+	}
+
 	[Theory]
 	[InlineData("char", "'a'")]
 	[InlineData("char", "'\\n'")]

@@ -357,6 +357,12 @@ public static class BindingCodeWriter
 				if (innerPart is IndexAccess indexAccess)
 				{
 					AppendLine($"new(static source => {previousExpression}, \"{indexAccess.DefaultMemberName}\"),");
+
+					if (indexAccess.Index is EnumIndex { NotificationName: not null } enumIndex)
+					{
+						var numericPropertyName = $"{indexAccess.DefaultMemberName}[{enumIndex.ConstantValue}]";
+						AppendLine($"new(static source => {previousExpression}, {SyntaxFactory.Literal(numericPropertyName).Text}),");
+					}
 				}
 
 				// Some parts don't have a property name, so we can't generate a handler for them (for example casts)
